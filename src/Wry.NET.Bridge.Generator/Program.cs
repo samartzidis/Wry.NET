@@ -238,7 +238,7 @@ class Program
     }
 
     /// <summary>
-    /// Returns the list of output file names (e.g. index.ts, Dialog.ts) that would be generated.
+    /// Returns the list of output file names (e.g. index.ts, Window.ts) that would be generated.
     /// </summary>
     private static List<string> GetExpectedOutputFileNames(
         List<ServiceDef> services,

@@ -3,10 +3,8 @@
 This document describes what the **wry-native** C API exposes. Desktop only (Windows, Linux, macOS).
 
 - **wry 0.54** - WebView API (builder options, runtime methods, events); ~60-70% of wry's public API covered below.
-- **tao 0.34** - Windowing API (title, size, position, decorations, fullscreen, etc.); most of tao's `Window` and `WindowBuilder` surface area is covered.
+- **tao 0.34** - Windowing API (title, size, position, decorations, fullscreen, cursor, input events, DPI/theme changes, etc.); the cross-platform `Window`/`WindowBuilder` core is essentially fully covered. Platform-specific extension traits (Windows/macOS/Linux modules) remain only partially covered - see the platform-tagged rows below.
 - **App lifecycle** - Exit-requested callback, programmatic exit, window-created / window-creation-error / window-destroyed callbacks; dynamic window creation via `wry_window_create` with `WryWindowConfig`.
-- **tray-icon 0.21** - System tray icons and context menus; coverage table below.
-- **rfd 0.17** - Native dialogs (message, ask, confirm, open, save); coverage table below.
 
 **Covered?** ✓ = yes, ✗ = no.
 
@@ -64,28 +62,42 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **Runtime** | (center on primary monitor) | ✓ | `wry_window_center` |
 | **Runtime** | `set_focus` | ✓ | `wry_window_focus` |
 | **Runtime** | `scale_factor` | ✓ | `wry_window_get_screen_dpi` |
+| **Runtime** | `is_focused` | ✓ | `wry_window_get_focused` |
+| **Runtime** | `is_always_on_top` | ✓ | `wry_window_get_topmost` |
+| **Runtime** | `is_maximizable` / `is_minimizable` / `is_closable` | ✓ | `wry_window_get_maximizable`, `wry_window_get_minimizable`, `wry_window_get_closable` |
+| **Runtime** | `inner_position` | ✓ | `wry_window_get_inner_position` (false if unsupported on this platform) |
+| **Runtime** | `outer_size` | ✓ | `wry_window_get_outer_size` |
+| **Runtime** | `set_cursor_icon` | ✓ | `wry_window_set_cursor_icon` (`WryCursorIcon`, 35 variants) |
+| **Runtime** | `set_cursor_position` / `cursor_position` | ✓ | `wry_window_set_cursor_position` (window-relative), `wry_window_get_cursor_position` (screen-relative) - this asymmetry is inherited from tao itself, not a wry-native inconsistency; bool return, false if unsupported |
+| **Runtime** | `set_cursor_grab` | ✓ | `wry_window_set_cursor_grab` (bool return) |
+| **Runtime** | `set_cursor_visible` | ✓ | `wry_window_set_cursor_visible` |
+| **Runtime** | `set_ignore_cursor_events` | ✓ | `wry_window_set_ignore_cursor_events` (bool return) |
+| **Runtime** | `request_user_attention` | ✓ | `wry_window_request_user_attention` (0=clear, 1=Critical, 2=Informational) |
+| **Runtime** | `set_progress_bar` | ✓ | `wry_window_set_progress_bar` (`ProgressBarState`, excluding Linux-only `desktop_filename`) |
+| **Runtime** | `set_ime_position` | ✓ | `wry_window_set_ime_position` |
+| **Runtime** | `drag_window` / `drag_resize_window` | ✓ | `wry_window_drag_window`, `wry_window_drag_resize_window` (`WryResizeDirection`, 8 variants; bool return) |
+| **Config / Runtime** | `with_visible_on_all_workspaces` / `set_visible_on_all_workspaces` | ✓ | `WryWindowConfig.visible_on_all_workspaces`, `wry_window_set_visible_on_all_workspaces`; macOS/Linux only, no-op on Windows |
 | **Events** | `CloseRequested` / `Resized` / `Moved` / `Focused` | ✓ | `WryWindowConfig.*` callback fields |
 | **Events** | `Destroyed` | ✓ | `wry_app_on_window_destroyed` callback |
+| **Events** | `ThemeChanged` | ✓ | `WryWindowConfig.theme_changed_handler` (0=auto, 1=dark, 2=light) |
+| **Events** | `DecorationsClick` | ✓ | `WryWindowConfig.decorations_click_handler`; Windows only per tao, no callback elsewhere |
+| **Events** | `ScaleFactorChanged` | ✓ | `WryWindowConfig.scale_factor_handler`; informational only - reports the OS-suggested size but cannot override it |
+| **Events** | `ModifiersChanged` | ✓ | `WryWindowConfig.modifiers_handler`; also cached internally and reused as the `modifiers` bitmask on mouse/keyboard events below |
+| **Events** | `CursorMoved` / `CursorEntered` / `CursorLeft` | ✓ | `WryWindowConfig.cursor_moved_handler` / `cursor_entered_handler` / `cursor_left_handler`; `CursorMoved` reports physical pixels (matches the `Resized`/`Moved` convention) |
+| **Events** | `MouseWheel` | ✓ | `WryWindowConfig.mouse_wheel_handler`; reports `LineDelta`/`PixelDelta` and `TouchPhase` |
+| **Events** | `MouseInput` | ✓ | `WryWindowConfig.mouse_input_handler` |
+| **Events** | `KeyboardInput` | ✓ | `WryWindowConfig.keyboard_handler`; physical/logical key reported as W3C spec-name strings (e.g. "KeyA", "ArrowUp"), not a full IME/composition API - a text-input app should read typed text from the webview's own DOM/JS instead |
 | **Threading** | (cross-thread via event loop proxy) | ✓ | `wry_window_dispatch` |
 | **Utility** | `available_monitors` | ✓ | `wry_window_get_all_monitors` |
-| **Not covered** | `with_inner_size_constraints` / `set_inner_size_constraints` | ✗ | WindowSizeConstraints struct; use min/max size instead |
-| **Not covered** | `with_transparent` | ✗ | Window-level transparency (different from wry's webview transparency) |
-| **Not covered** | `with_visible_on_all_workspaces` / `set_visible_on_all_workspaces` | ✗ | macOS/Linux only |
+| **Not covered** | `current_monitor` / `monitor_from_point` | ✗ | Not exposed as public API. A private C# helper (`WryWindow.FindCurrentMonitor`) does similar bounds-check math over `GetAllMonitors()`, but only internally for the unrelated `PreventOverflow` feature - it is not a consumer-facing equivalent |
+| **Not covered** | `with_inner_size_constraints` / `set_inner_size_constraints` | ✗ | Redundant with existing min/max size fields |
+| **Not covered** | `with_transparent` | ✗ | Redundant with wry's own webview-level transparency (already exposed) |
 | **Not covered** | `with_background_color` / `set_background_color` | ✗ | Window background; wry's webview background color is exposed instead |
-| **Not covered** | `request_redraw` | ✗ | Not exposed |
-| **Not covered** | `inner_position` / `outer_size` | ✗ | Only outer position and inner size exposed |
-| **Not covered** | `is_focused` / `is_always_on_top` | ✗ | Getters not exposed |
-| **Not covered** | `is_minimizable` / `is_maximizable` / `is_closable` | ✗ | Getters not exposed (setters are) |
-| **Not covered** | `set_ime_position` / `ReceivedImeText` | ✗ | IME not exposed |
-| **Not covered** | `set_progress_bar` | ✗ | Taskbar progress not exposed |
-| **Not covered** | `request_user_attention` | ✗ | Not exposed |
-| **Not covered** | Cursor: `set_cursor_icon`, `set_cursor_position`, `set_cursor_grab`, `set_cursor_visible`, `cursor_position`, `set_ignore_cursor_events` | ✗ | None exposed |
-| **Not covered** | `drag_window` / `drag_resize_window` | ✗ | Not exposed |
-| **Not covered** | `current_monitor` / `primary_monitor` / `monitor_from_point` | ✗ | Only `available_monitors` exposed |
-| **Not covered** | Events: `KeyboardInput`, `ModifiersChanged`, `CursorMoved`, `CursorEntered`, `CursorLeft`, `MouseWheel`, `MouseInput` | ✗ | Input events not exposed |
-| **Not covered** | Events: `DroppedFile`, `HoveredFile`, `HoveredFileCancelled` | ✗ | File drop via wry's drag-drop handler instead |
-| **Not covered** | Events: `Touch`, `TouchpadPressure`, `AxisMotion` | ✗ | Touch/pressure not exposed |
-| **Not covered** | Events: `ScaleFactorChanged`, `ThemeChanged`, `DecorationsClick` | ✗ | Not exposed |
+| **Not covered** | `request_redraw` | ✗ | Not applicable - wry/the webview owns painting |
+| **Not covered** | `id` | ✗ | wry-native has its own window ID scheme, used throughout the C API instead |
+| **Not covered** | Events: `DroppedFile`, `HoveredFile`, `HoveredFileCancelled` | ✗ | Redundant/conflicting with wry's own drag-drop handler (`WryWindowConfig.drag_drop_handler`) |
+| **Not covered** | Events: `Touch`, `TouchpadPressure`, `AxisMotion` | ✗ | Niche; the webview already handles touch for web content |
+| **Not covered** | `ReceivedImeText` | ✗ | Full IME composition is a deep feature; `set_ime_position` (above) is covered, the composition-text event is not |
 | **Not covered (Win)** | `with_menu`, `with_taskbar_icon`, `with_no_redirection_bitmap`, `with_drag_and_drop`, `with_rtl` | ✗ | None exposed |
 | **Runtime (Win)** | `set_enable` / (is_enabled) | ✓ | `wry_window_set_enabled`, `wry_window_is_enabled`; for modal: disable owner while dialog open, re-enable before closing |
 | **Runtime (Win)** | `hwnd`, `hinstance` | ✓ | `wry_window_get_hwnd`, `wry_window_get_hinstance`; C# `WryWindow.Hwnd`, `WryWindow.HInstance` (return nint.Zero on non-Windows) |
@@ -177,18 +189,6 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **Not covered (Unix)** | `with_extensions_path` | ✗ | Browser extensions not exposed |
 | **Not covered (Unix)** | `webview()` / `reparent` | ✗ | Native WebKit2GTK handles not exposed |
 
-## Dialog API (rfd 0.17)
-
-All dialog functions accept an optional `win` parameter (pointer to `WryWindow`, null for no parent). When set, the dialog is modal to that window (cross-platform: Windows, macOS, Linux).
-
-| Category | API | wry-native |
-|----------|-----|------------|
-| **Message** | message box with buttons | `wry_dialog_message(win, title, message, kind, buttons)` - kind: 0=Info, 1=Warning, 2=Error; buttons: 0=Ok, 1=OkCancel, 2=YesNo, 3=YesNoCancel; returns button label (caller frees with `wry_string_free`) |
-| **Ask** | Yes/No dialog | `wry_dialog_ask(win, title, message, kind)` - returns true for Yes, false for No/Cancel |
-| **Confirm** | Ok/Cancel dialog | `wry_dialog_confirm(win, title, message, kind)` - returns true for Ok, false for Cancel |
-| **Open** | file or folder picker | `wry_dialog_open(win, title, default_path, directory, multiple, filter_name, filter_extensions)` - returns path(s) as newline-separated string or null (caller frees with `wry_string_free`) |
-| **Save** | save file dialog | `wry_dialog_save(win, title, default_path, filter_name, filter_extensions)` - returns path or null (caller frees with `wry_string_free`) |
-
 ## App lifecycle
 
 | Category | API | wry-native |
@@ -200,34 +200,3 @@ All dialog functions accept an optional `win` parameter (pointer to `WryWindow`,
 | **App** | Window destroyed callback | `wry_app_on_window_destroyed` - fires when a window has been destroyed (platform Destroyed event); callback receives `ctx`, `window_id` |
 | **App** | Programmatic exit | `wry_app_exit(app, code)` - request exit from any thread; fires exit-requested callback with the code |
 | **Window** | Dynamic creation | `wry_window_create` with `WryWindowConfig`; if called on main thread, created synchronously; otherwise queued and created on main thread. Returns 0 on sync creation failure. |
-
-## tray-icon API coverage (tray-icon 0.21)
-
-| Category | tray-icon API | Covered? | wry-native / Notes |
-|----------|---------------|:--------:|--------------------|
-| **Lifecycle** | `TrayIconBuilder::new()` | ✓ | `wry_tray_create(app, opts)` with `WryTrayCreateOptions` struct (tooltip, title, icon, menu, visibility, callbacks); materialized at Init |
-| **Builder** | `.with_tooltip()` | ✓ | `WryTrayCreateOptions.tooltip` (create) / `wry_tray_set_tooltip` (runtime) |
-| **Builder** | `.with_title()` | ✓ | `WryTrayCreateOptions.title` (create) / `wry_tray_set_title` (runtime, macOS) |
-| **Builder** | `.with_icon()` | ✓ | `WryTrayCreateOptions.icon_data` (create, encoded image) / `wry_tray_set_icon` (RGBA), `wry_tray_set_icon_from_bytes` (runtime) |
-| **Builder** | `.with_menu()` | ✓ | `WryTrayCreateOptions.menu` (create) / `wry_tray_set_menu` (runtime) |
-| **Builder** | `.with_icon_as_template()` | ✓ | `WryTrayCreateOptions.icon_is_template` (create) / `wry_tray_set_icon_as_template` (runtime, macOS) |
-| **Builder** | `.with_menu_on_left_click()` | ✓ | `WryTrayCreateOptions.menu_on_left_click` (create) / `wry_tray_set_menu_on_left_click` (runtime) |
-| **TrayIcon** | `set_visible()` | ✓ | `WryTrayCreateOptions.visible` (create) / `wry_tray_set_visible` (runtime) |
-| **TrayIcon** | (removal) | ✓ | `wry_tray_remove` - removes from event loop, triggers exit check |
-| **Events** | `TrayIconEvent` | ✓ | `WryTrayCreateOptions.event_callback` - Click, DoubleClick, Enter, Move, Leave with position, icon rect, button, button state |
-| **Events** | `MenuEvent` | ✓ | `WryTrayCreateOptions.menu_event_callback` - menu item ID string |
-| **Threading** | (cross-thread) | ✓ | `wry_tray_dispatch` |
-| **Menu** | `Menu::new()` | ✓ | `wry_tray_menu_new` |
-| **Menu** | `MenuItem` | ✓ | `wry_tray_menu_add_item(id, label, enabled)` - build |
-| **Menu** | `CheckMenuItem` | ✓ | `wry_tray_menu_add_check_item(id, label, checked, enabled)` - build; `wry_tray_check_item_is_checked` / `wry_tray_check_item_set_checked` - runtime checked state |
-| **Menu** | Runtime item text | ✓ | `wry_tray_menu_item_text(tray, id)` / `wry_tray_menu_item_set_text(tray, id, text)` - get/set text on any item by ID |
-| **Menu** | Runtime item enabled | ✓ | `wry_tray_menu_item_is_enabled(tray, id)` / `wry_tray_menu_item_set_enabled(tray, id, enabled)` - get/set enabled on any item by ID |
-| **Menu** | `PredefinedMenuItem::separator()` | ✓ | `wry_tray_menu_add_separator` |
-| **Menu** | `Submenu` | ✓ | `wry_tray_menu_add_submenu(id, label, enabled)` - returns submenu pointer; runtime text/enabled via item API |
-| **Menu** | Dynamic append | ✓ | `wry_tray_menu_item_append(tray, parent_id, kind, id, label, checked, enabled)` - append Item/Check/Submenu/Separator to live menu |
-| **Menu** | Dynamic insert | ✓ | `wry_tray_menu_item_insert(tray, parent_id, position, kind, ...)` - insert at position |
-| **Menu** | Dynamic remove | ✓ | `wry_tray_menu_item_remove(tray, id)` - remove by ID; `wry_tray_menu_item_remove_at(tray, parent_id, position)` - remove at position |
-| **Menu** | (cleanup) | ✓ | `wry_tray_menu_destroy` |
-| **Menu** | Accelerators / keyboard shortcuts | ✗ | Not exposed |
-| **Menu** | `PredefinedMenuItem` (Copy, Paste, etc.) | ✗ | Only separator exposed |
-| **Menu** | `IconMenuItem` | ✗ | Not exposed |

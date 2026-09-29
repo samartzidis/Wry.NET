@@ -126,6 +126,9 @@ public sealed class WryWindowCreateOptions
     /// <summary>Hide the window from the taskbar. Default false.</summary>
     public bool SkipTaskbar { get; set; }
 
+    /// <summary>Make the window visible on all workspaces/spaces. macOS/Linux only. Default false.</summary>
+    public bool VisibleOnAllWorkspaces { get; set; }
+
     /// <summary>Prevent screen capture of the window content. Default false.</summary>
     public bool ContentProtected { get; set; }
 

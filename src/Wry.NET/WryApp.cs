@@ -12,7 +12,6 @@ public sealed class WryApp : IDisposable
     internal nint Handle { get; private set; }
     private bool _disposed;
     private readonly List<WryWindow> _windows = [];
-    private readonly List<WryTrayIcon> _trays = [];
     private GCHandle _gcHandle;
     private readonly Dictionary<nuint, Action<WryWindow>?> _onCreatedCallbacks = [];
     private readonly Dictionary<nuint, Action<string>?> _onErrorCallbacks = [];
@@ -21,15 +20,10 @@ public sealed class WryApp : IDisposable
     /// <summary>All windows created by this app.</summary>
     public IReadOnlyList<WryWindow> Windows => _windows;
 
-    /// <summary>All tray icons created by this app.</summary>
-    public IReadOnlyList<WryTrayIcon> TrayIcons => _trays;
-
     /// <summary>
     /// Raised when all windows have closed. Set
     /// <see cref="ExitRequestedEventArgs.Cancel"/> to true to keep the event
-    /// loop running (e.g. for tray-icon-only mode). If no handler cancels,
-    /// the application exits and any remaining tray icons are removed
-    /// automatically.
+    /// loop running. If no handler cancels, the application exits.
     /// </summary>
     public event EventHandler<ExitRequestedEventArgs>? ExitRequested;
 
@@ -218,6 +212,7 @@ public sealed class WryApp : IDisposable
                     BrowserAcceleratorKeys = options.BrowserAcceleratorKeys ? 1 : 0,
                     ScrollBarStyle = options.ScrollBarStyle,
                     SkipTaskbar = options.SkipTaskbar ? 1 : 0,
+                    VisibleOnAllWorkspaces = options.VisibleOnAllWorkspaces ? 1 : 0,
                     ContentProtected = options.ContentProtected ? 1 : 0,
                     Shadow = options.Shadow ? 1 : 0,
                     AlwaysOnBottom = options.AlwaysOnBottom ? 1 : 0,
@@ -282,77 +277,6 @@ public sealed class WryApp : IDisposable
     }
 
     /// <summary>
-    /// Create a new tray icon with all configuration in one call.
-    /// The tray is materialized when <see cref="Run"/> is called.
-    /// Event handlers can be attached to the returned <see cref="WryTrayIcon"/> before or after Run.
-    /// </summary>
-    /// <param name="options">Creation options. Must not be null.</param>
-    public unsafe WryTrayIcon CreateTrayIcon(WryTrayIconCreateOptions options)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(options);
-
-        // Pre-allocate the tray so we can pass its GCHandle as callback context.
-        // The id (0) is a placeholder; we set it after the native call returns.
-        var tray = new WryTrayIcon(this, 0);
-        var ctx = tray.GCHandlePtr;
-
-        nint tooltipPtr = 0, titlePtr = 0;
-        GCHandle iconHandle = default;
-
-        try
-        {
-            if (!string.IsNullOrEmpty(options.Tooltip)) tooltipPtr = Marshal.StringToCoTaskMemUTF8(options.Tooltip);
-            if (!string.IsNullOrEmpty(options.Title)) titlePtr = Marshal.StringToCoTaskMemUTF8(options.Title);
-
-            nint iconDataPtr = 0;
-            int iconDataLen = 0;
-            if (options.IconData is { Length: > 0 } iconBytes)
-            {
-                iconHandle = GCHandle.Alloc(iconBytes, GCHandleType.Pinned);
-                iconDataPtr = iconHandle.AddrOfPinnedObject();
-                iconDataLen = iconBytes.Length;
-            }
-
-            delegate* unmanaged[Cdecl]<int, double, double, double, double, uint, uint, int, int, nint, void> trayEventFp = &WryTrayIcon.TrayEventBridge;
-            delegate* unmanaged[Cdecl]<nint, nint, void> menuEventFp = &WryTrayIcon.MenuEventBridge;
-
-            var native = new NativeMethods.WryTrayCreateOptionsNative
-            {
-                Tooltip = tooltipPtr,
-                Title = titlePtr,
-                IconData = iconDataPtr,
-                IconDataLen = iconDataLen,
-                Menu = options.Menu?.ConsumeHandle() ?? 0,
-                MenuOnLeftClick = options.MenuOnLeftClick ? 1 : 0,
-                Visible = options.Visible ? 1 : 0,
-                IconIsTemplate = options.IconIsTemplate ? 1 : 0,
-                EventCallback = (nint)trayEventFp,
-                EventCtx = ctx,
-                MenuEventCallback = (nint)menuEventFp,
-                MenuEventCtx = ctx,
-            };
-
-            var id = NativeMethods.wry_tray_create(Handle, (nint)(&native));
-            if (id == 0)
-            {
-                tray.Cleanup();
-                throw new InvalidOperationException("Failed to create native tray icon.");
-            }
-
-            tray.SetTrayId(id);
-            _trays.Add(tray);
-            return tray;
-        }
-        finally
-        {
-            if (tooltipPtr != 0) Marshal.FreeCoTaskMem(tooltipPtr);
-            if (titlePtr != 0) Marshal.FreeCoTaskMem(titlePtr);
-            if (iconHandle.IsAllocated) iconHandle.Free();
-        }
-    }
-
-    /// <summary>
     /// On Windows, the thread must be STA for COM/OLE (required by the native layer).
     /// Throws a clear exception before entering the native event loop so the user gets a helpful message.
     /// </summary>
@@ -372,9 +296,8 @@ public sealed class WryApp : IDisposable
     /// Run the application event loop. Blocks the calling thread until the
     /// application exits. Must be called on the main thread.
     /// <para>
-    /// By default, the application exits when all windows close. Any remaining
-    /// tray icons are removed automatically. To keep the event loop running
-    /// after all windows close (e.g. for tray-icon-only mode), handle the
+    /// By default, the application exits when all windows close. To keep the
+    /// event loop running after all windows close, handle the
     /// <see cref="ExitRequested"/> event and set Cancel to true.
     /// </para>
     /// </summary>
@@ -395,26 +318,19 @@ public sealed class WryApp : IDisposable
         delegate* unmanaged[Cdecl]<nint, nuint, void> onDestroyed = &WindowDestroyedBridge;
         NativeMethods.wry_app_on_window_destroyed(Handle, (nint)onDestroyed, GCHandle.ToIntPtr(_gcHandle));
 
-        // Queue dispatches to capture native pointers after Init (trays only; windows use window_created callback).
-        foreach (var tray in _trays)
-            tray.QueuePointerCapture();
-
         // This blocks until the application exits.
         NativeMethods.wry_app_run(Handle);
 
         // After run returns, clear native pointers.
         foreach (var window in _windows)
             window.OnAppRunCompleted();
-        foreach (var tray in _trays)
-            tray.OnAppRunCompleted();
     }
 
     /// <summary>
     /// Request the application to exit with the given exit code. This fires
     /// the <see cref="ExitRequested"/> event with <see cref="ExitRequestedEventArgs.ExitCode"/>
     /// set to <paramref name="exitCode"/>. If no handler cancels, the event
-    /// loop exits and any remaining tray icons are removed. Safe to call from
-    /// any thread.
+    /// loop exits. Safe to call from any thread.
     /// </summary>
     /// <param name="exitCode">The exit code (default 0).</param>
     public void Exit(int exitCode = 0)
@@ -440,10 +356,6 @@ public sealed class WryApp : IDisposable
         foreach (var window in _windows)
             window.Cleanup();
         _windows.Clear();
-
-        foreach (var tray in _trays)
-            tray.Cleanup();
-        _trays.Clear();
 
         if (_gcHandle.IsAllocated)
             _gcHandle.Free();

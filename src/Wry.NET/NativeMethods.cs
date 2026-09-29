@@ -114,6 +114,7 @@ internal static partial class NativeMethods
         internal int BrowserAcceleratorKeys;
         internal int ScrollBarStyle;
         internal int SkipTaskbar;
+        internal int VisibleOnAllWorkspaces;
         internal int ContentProtected;
         internal int Shadow;
         internal int AlwaysOnBottom;
@@ -136,6 +137,26 @@ internal static partial class NativeMethods
         internal nint MoveHandlerCtx;
         internal nint FocusHandler;
         internal nint FocusHandlerCtx;
+        internal nint ThemeChangedHandler;
+        internal nint ThemeChangedHandlerCtx;
+        internal nint DecorationsClickHandler;
+        internal nint DecorationsClickHandlerCtx;
+        internal nint ScaleFactorHandler;
+        internal nint ScaleFactorHandlerCtx;
+        internal nint ModifiersHandler;
+        internal nint ModifiersHandlerCtx;
+        internal nint CursorMovedHandler;
+        internal nint CursorMovedHandlerCtx;
+        internal nint CursorEnteredHandler;
+        internal nint CursorEnteredHandlerCtx;
+        internal nint CursorLeftHandler;
+        internal nint CursorLeftHandlerCtx;
+        internal nint MouseWheelHandler;
+        internal nint MouseWheelHandlerCtx;
+        internal nint MouseInputHandler;
+        internal nint MouseInputHandlerCtx;
+        internal nint KeyboardHandler;
+        internal nint KeyboardHandlerCtx;
         internal nint NavigationHandler;
         internal nint NavigationHandlerCtx;
         internal nint PageLoadHandler;
@@ -223,6 +244,87 @@ internal static partial class NativeMethods
     [LibraryImport(LibName)]
     [return: MarshalAs(UnmanagedType.U1)]
     internal static partial bool wry_window_get_decorated(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_focused(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_topmost(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_maximizable(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_minimizable(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_closable(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_inner_position(nint win, out int x, out int y);
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_get_outer_size(nint win, out int width, out int height);
+
+    // -----------------------------------------------------------------------
+    // Cursor control
+    // -----------------------------------------------------------------------
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_set_cursor_icon(nint win, int icon);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_set_cursor_position(nint win, int x, int y);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_set_cursor_grab(nint win, [MarshalAs(UnmanagedType.U1)] bool grab);
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_set_cursor_visible(nint win, [MarshalAs(UnmanagedType.U1)] bool visible);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_set_ignore_cursor_events(nint win, [MarshalAs(UnmanagedType.U1)] bool ignore);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_get_cursor_position(nint win, out int x, out int y);
+
+    // -----------------------------------------------------------------------
+    // Attention / taskbar / IME position
+    // -----------------------------------------------------------------------
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_request_user_attention(nint win, int kind);
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_set_progress_bar(nint win, int hasState, int state, int hasProgress, ulong progress);
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_set_ime_position(nint win, int x, int y);
+
+    // -----------------------------------------------------------------------
+    // Drag operations / workspace visibility
+    // -----------------------------------------------------------------------
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_drag_window(nint win);
+
+    [LibraryImport(LibName)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_drag_resize_window(nint win, int direction);
+
+    [LibraryImport(LibName)]
+    internal static partial void wry_window_set_visible_on_all_workspaces(nint win, [MarshalAs(UnmanagedType.U1)] bool visible);
 
     [LibraryImport(LibName)]
     internal static partial int wry_window_get_theme(nint win);
@@ -389,167 +491,6 @@ internal static partial class NativeMethods
 
     [LibraryImport(LibName)]
     internal static partial void wry_window_dispatch(nint app, nuint windowId, nint callback, nint ctx);
-
-    // -----------------------------------------------------------------------
-    // Tray menu building
-    // -----------------------------------------------------------------------
-
-    [LibraryImport(LibName)]
-    internal static partial nint wry_tray_menu_new();
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_add_item(nint menu, string id, string label, [MarshalAs(UnmanagedType.U1)] bool enabled);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_add_check_item(nint menu, string id, string label, [MarshalAs(UnmanagedType.U1)] bool @checked, [MarshalAs(UnmanagedType.U1)] bool enabled);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_menu_add_separator(nint menu);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint wry_tray_menu_add_submenu(nint menu, string id, string label, [MarshalAs(UnmanagedType.U1)] bool enabled);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_menu_destroy(nint menu);
-
-    // -----------------------------------------------------------------------
-    // Tray creation (create-with-options)
-    // -----------------------------------------------------------------------
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct WryTrayCreateOptionsNative
-    {
-        internal nint Tooltip;
-        internal nint Title;
-        internal nint IconData;
-        internal int IconDataLen;
-        internal nint Menu;
-        internal int MenuOnLeftClick;
-        internal int Visible;
-        internal int IconIsTemplate;
-        internal nint EventCallback;
-        internal nint EventCtx;
-        internal nint MenuEventCallback;
-        internal nint MenuEventCtx;
-    }
-
-    [LibraryImport(LibName)]
-    internal static partial nuint wry_tray_create(nint app, nint opts);
-
-    // -----------------------------------------------------------------------
-    // Tray runtime setters (operate on live WryTray pointer)
-    // -----------------------------------------------------------------------
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_set_icon(nint tray, nint rgba, int rgbaLen, int width, int height);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_set_icon_from_bytes(nint tray, nint data, int dataLen);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_set_tooltip(nint tray, string tooltip);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_set_title(nint tray, string title);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_set_menu(nint tray, nint menu);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_set_menu_on_left_click(nint tray, [MarshalAs(UnmanagedType.U1)] bool enable);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_set_visible(nint tray, [MarshalAs(UnmanagedType.U1)] bool visible);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_set_icon_as_template(nint tray, [MarshalAs(UnmanagedType.U1)] bool isTemplate);
-
-    // -----------------------------------------------------------------------
-    // Tray menu item runtime getters/setters (by item string ID)
-    // -----------------------------------------------------------------------
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint wry_tray_menu_item_text(nint tray, string id);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_item_set_text(nint tray, string id, string text);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool wry_tray_menu_item_is_enabled(nint tray, string id);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_item_set_enabled(nint tray, string id, [MarshalAs(UnmanagedType.U1)] bool enabled);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool wry_tray_check_item_is_checked(nint tray, string id);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_check_item_set_checked(nint tray, string id, [MarshalAs(UnmanagedType.U1)] bool @checked);
-
-    // -----------------------------------------------------------------------
-    // Tray dynamic menu item append / insert / remove
-    // -----------------------------------------------------------------------
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_item_append(
-        nint tray, string? parentId, int kind, string? id, string? label,
-        [MarshalAs(UnmanagedType.U1)] bool @checked, [MarshalAs(UnmanagedType.U1)] bool enabled);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_item_insert(
-        nint tray, string? parentId, int position, int kind, string? id, string? label,
-        [MarshalAs(UnmanagedType.U1)] bool @checked, [MarshalAs(UnmanagedType.U1)] bool enabled);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_item_remove(nint tray, string id);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void wry_tray_menu_item_remove_at(nint tray, string? parentId, int position);
-
-    // -----------------------------------------------------------------------
-    // Tray cross-thread dispatch & removal
-    // -----------------------------------------------------------------------
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_dispatch(nint app, nuint trayId, nint callback, nint ctx);
-
-    [LibraryImport(LibName)]
-    internal static partial void wry_tray_remove(nint app, nuint trayId);
-
-    // -----------------------------------------------------------------------
-    // Dialog (message, ask, confirm, open, save)
-    // -----------------------------------------------------------------------
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint wry_dialog_message(nint win, string? title, string? message, int kind, int buttons);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool wry_dialog_ask(nint win, string? title, string? message, int kind);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    [return: MarshalAs(UnmanagedType.U1)]
-    internal static partial bool wry_dialog_confirm(nint win, string? title, string? message, int kind);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint wry_dialog_open(
-        nint win,
-        string? title,
-        string? defaultPath,
-        [MarshalAs(UnmanagedType.U1)] bool directory,
-        [MarshalAs(UnmanagedType.U1)] bool multiple,
-        string? filterName,
-        string? filterExtensions);
-
-    [LibraryImport(LibName, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint wry_dialog_save(
-        nint win,
-        string? title,
-        string? defaultPath,
-        string? filterName,
-        string? filterExtensions);
 
     // -----------------------------------------------------------------------
     // Cookies

@@ -2,7 +2,7 @@ namespace Wry.NET.Bridge;
 
 /// <summary>
 /// Call-scoped context passed to bridge service methods when declared as a parameter.
-/// Use this to access the window that sent the current IPC message (e.g. for parenting dialogs or window-specific logic).
+/// Use this to access the window that sent the current IPC message (e.g. for window-specific logic).
 /// </summary>
 /// <example>
 /// <code>

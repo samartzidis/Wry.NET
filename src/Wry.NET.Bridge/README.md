@@ -13,7 +13,7 @@ For full documentation, source code, and samples, see the [GitHub repository](ht
 | Typed RPC | C# service methods marked with `[BridgeService]` are auto-generated as fully typed TypeScript functions. Call .NET methods from the frontend with full IntelliSense and compile-time type checking. |
 | Async/Await | `Task<T>` and `ValueTask<T>` return types are unwrapped to `Promise<T>` in TypeScript. Synchronous methods become regular async calls. |
 | Cancellation | Long-running .NET calls can be cancelled from JavaScript. `CancellationToken` parameters are auto-injected on the C# side and stripped from the generated TypeScript signature. Timeouts (default 30s) also trigger cancellation. |
-| Call context | Declare `CallContext` as a parameter to receive the window that sent the current call (e.g. for parenting dialogs or window-specific logic). Injected when declared, not supplied from JS. |
+| Call context | Declare `CallContext` as a parameter to receive the window that sent the current call (e.g. for window-specific logic). Injected when declared, not supplied from JS. |
 | Events | .NET services push data to JavaScript via `bridge.Emit()`. The generator produces typed subscription helpers (`on`, `once`, `off`) for each `[BridgeEvent]` class. |
 | Model Generation | C# classes and structs used in service signatures are generated as TypeScript interfaces with accurate property types. |
 | Inheritance | C# class inheritance hierarchies are preserved using TypeScript `extends`. Only declared properties are emitted per level (no duplication). |
@@ -50,7 +50,7 @@ public string GetTitle(CallContext ctx)
 }
 ```
 
-Use this to parent dialogs to the correct window or implement window-specific behaviour.
+Use this to implement window-specific behaviour.
 
 ## Cancellation
 

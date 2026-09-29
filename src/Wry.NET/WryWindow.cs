@@ -50,6 +50,16 @@ public sealed class WryWindow
         delegate* unmanaged[Cdecl]<int, int, nint, void> resizeFp = &ResizeBridge;
         delegate* unmanaged[Cdecl]<int, int, nint, void> moveFp = &MoveBridge;
         delegate* unmanaged[Cdecl]<byte, nint, void> focusFp = &FocusBridge;
+        delegate* unmanaged[Cdecl]<int, nint, void> themeChangedFp = &ThemeChangedBridge;
+        delegate* unmanaged[Cdecl]<nint, void> decorationsClickFp = &DecorationsClickBridge;
+        delegate* unmanaged[Cdecl]<double, int, int, nint, void> scaleFactorFp = &ScaleFactorChangedBridge;
+        delegate* unmanaged[Cdecl]<int, nint, void> modifiersFp = &ModifiersChangedBridge;
+        delegate* unmanaged[Cdecl]<int, int, int, nint, void> cursorMovedFp = &CursorMovedBridge;
+        delegate* unmanaged[Cdecl]<nint, void> cursorEnteredFp = &CursorEnteredBridge;
+        delegate* unmanaged[Cdecl]<nint, void> cursorLeftFp = &CursorLeftBridge;
+        delegate* unmanaged[Cdecl]<double, double, int, int, int, nint, void> mouseWheelFp = &MouseWheelBridge;
+        delegate* unmanaged[Cdecl]<int, int, int, int, nint, void> mouseInputFp = &MouseInputBridge;
+        delegate* unmanaged[Cdecl]<int, nint, nint, nint, byte, byte, int, nint, void> keyboardFp = &KeyboardBridge;
         delegate* unmanaged[Cdecl]<nint, nint, byte> navFp = &NavigationBridge;
         delegate* unmanaged[Cdecl]<int, nint, nint, void> plFp = &PageLoadBridge;
         delegate* unmanaged[Cdecl]<int, nint, int, int, int, nint, byte> ddFp = &DragDropBridge;
@@ -64,6 +74,26 @@ public sealed class WryWindow
         config.MoveHandlerCtx = ctx;
         config.FocusHandler = (nint)focusFp;
         config.FocusHandlerCtx = ctx;
+        config.ThemeChangedHandler = (nint)themeChangedFp;
+        config.ThemeChangedHandlerCtx = ctx;
+        config.DecorationsClickHandler = (nint)decorationsClickFp;
+        config.DecorationsClickHandlerCtx = ctx;
+        config.ScaleFactorHandler = (nint)scaleFactorFp;
+        config.ScaleFactorHandlerCtx = ctx;
+        config.ModifiersHandler = (nint)modifiersFp;
+        config.ModifiersHandlerCtx = ctx;
+        config.CursorMovedHandler = (nint)cursorMovedFp;
+        config.CursorMovedHandlerCtx = ctx;
+        config.CursorEnteredHandler = (nint)cursorEnteredFp;
+        config.CursorEnteredHandlerCtx = ctx;
+        config.CursorLeftHandler = (nint)cursorLeftFp;
+        config.CursorLeftHandlerCtx = ctx;
+        config.MouseWheelHandler = (nint)mouseWheelFp;
+        config.MouseWheelHandlerCtx = ctx;
+        config.MouseInputHandler = (nint)mouseInputFp;
+        config.MouseInputHandlerCtx = ctx;
+        config.KeyboardHandler = (nint)keyboardFp;
+        config.KeyboardHandlerCtx = ctx;
         config.NavigationHandler = (nint)navFp;
         config.NavigationHandlerCtx = ctx;
         config.PageLoadHandler = (nint)plFp;
@@ -101,6 +131,40 @@ public sealed class WryWindow
 
     /// <summary>Raised when the window gains or loses focus.</summary>
     public event EventHandler<FocusChangedEventArgs>? FocusChanged;
+
+    /// <summary>Raised when the OS theme (light/dark) changes.</summary>
+    public event EventHandler<ThemeChangedEventArgs>? ThemeChanged;
+
+    /// <summary>Raised when the user double-clicks the titlebar/decorations. Windows only.</summary>
+    public event EventHandler? DecorationsClicked;
+
+    /// <summary>Raised when the window's DPI scale factor changes (e.g. moved to a different monitor).</summary>
+    public event EventHandler<ScaleFactorChangedEventArgs>? ScaleFactorChanged;
+
+    /// <summary>Raised when the keyboard modifier keys change.</summary>
+    public event EventHandler<ModifiersChangedEventArgs>? ModifiersChanged;
+
+    /// <summary>Raised when the cursor moves over the window.</summary>
+    public event EventHandler<CursorMovedEventArgs>? CursorMoved;
+
+    /// <summary>Raised when the cursor enters the window.</summary>
+    public event EventHandler? CursorEntered;
+
+    /// <summary>Raised when the cursor leaves the window.</summary>
+    public event EventHandler? CursorLeft;
+
+    /// <summary>Raised for a mouse wheel or touchpad scroll gesture.</summary>
+    public event EventHandler<MouseWheelEventArgs>? MouseWheel;
+
+    /// <summary>Raised for a mouse button press or release.</summary>
+    public event EventHandler<MouseInputEventArgs>? MouseInput;
+
+    /// <summary>
+    /// Raised for a raw keyboard key press or release. A text-input app should read typed text
+    /// from the webview's own DOM/JS input events instead; this event is for apps that want raw
+    /// key state outside the webview (global shortcuts, WASD-style movement, etc).
+    /// </summary>
+    public event EventHandler<KeyEventArgs>? KeyboardInput;
 
     /// <summary>
     /// Raised before the webview navigates to a new URL. Set Cancel=true to block.
@@ -162,6 +226,130 @@ public sealed class WryWindow
         set => RunOnMainThread(w => NativeMethods.wry_window_set_position(w._nativePtr, value.X, value.Y));
     }
 
+    /// <summary>
+    /// Get the window's content-area position in logical pixels, excluding decorations
+    /// (title bar, borders). Returns null if unsupported on this platform.
+    /// </summary>
+    public (int X, int Y)? InnerPosition
+    {
+        get
+        {
+            if (!NativeMethods.wry_window_get_inner_position(_nativePtr, out var x, out var y))
+                return null;
+            return (x, y);
+        }
+    }
+
+    /// <summary>Get the window size in logical pixels, including decorations (title bar, borders).</summary>
+    public (int Width, int Height) OuterSize
+    {
+        get { NativeMethods.wry_window_get_outer_size(_nativePtr, out var w, out var h); return (w, h); }
+    }
+
+    // =======================================================================
+    // Cursor control
+    // =======================================================================
+
+    /// <summary>Set the cursor icon shown while hovering over the window.</summary>
+    public WryCursorIcon CursorIcon
+    {
+        set => RunOnMainThread(w => NativeMethods.wry_window_set_cursor_icon(w._nativePtr, (int)value));
+    }
+
+    /// <summary>
+    /// Set the cursor position in logical pixels, relative to the top-left of the window's
+    /// content area (not the screen). Returns false if unsupported on this platform.
+    /// Must be called from the main thread (event callback or dispatch).
+    /// </summary>
+    public bool SetCursorPosition(int x, int y)
+        => NativeMethods.wry_window_set_cursor_position(_nativePtr, x, y);
+
+    /// <summary>
+    /// Grab or release the cursor, confining it to the window and hiding the OS cursor while grabbed.
+    /// Returns false if unsupported on this platform.
+    /// Note (macOS): grabbing locks the cursor at a fixed location rather than confining it to the
+    /// window, which can look visually awkward.
+    /// Must be called from the main thread (event callback or dispatch).
+    /// </summary>
+    public bool SetCursorGrab(bool grab)
+        => NativeMethods.wry_window_set_cursor_grab(_nativePtr, grab);
+
+    /// <summary>Show or hide the OS cursor while it is over the window.</summary>
+    public bool CursorVisible
+    {
+        set => RunOnMainThread(w => NativeMethods.wry_window_set_cursor_visible(w._nativePtr, value));
+    }
+
+    /// <summary>
+    /// When true, the window ignores all mouse events, letting them pass through to whatever is
+    /// behind it. Returns false if unsupported on this platform.
+    /// Must be called from the main thread (event callback or dispatch).
+    /// </summary>
+    public bool SetIgnoreCursorEvents(bool ignore)
+        => NativeMethods.wry_window_set_ignore_cursor_events(_nativePtr, ignore);
+
+    /// <summary>
+    /// Get the current cursor position in logical pixels, relative to the top-left of the screen
+    /// (not the window - note the asymmetry with <see cref="SetCursorPosition"/>, inherited from tao).
+    /// Returns null if unsupported on this platform.
+    /// </summary>
+    public (int X, int Y)? CursorPosition
+    {
+        get
+        {
+            if (!NativeMethods.wry_window_get_cursor_position(_nativePtr, out var x, out var y))
+                return null;
+            return (x, y);
+        }
+    }
+
+    // =======================================================================
+    // Attention / taskbar / IME position
+    // =======================================================================
+
+    /// <summary>Request user attention (e.g. taskbar flash / dock bounce).</summary>
+    public void RequestUserAttention(WryUserAttentionType kind)
+        => RunOnMainThread(w => NativeMethods.wry_window_request_user_attention(w._nativePtr, (int)kind));
+
+    /// <summary>
+    /// Set the taskbar progress indicator. Pass null for <paramref name="state"/> or
+    /// <paramref name="progress"/> to leave that part unchanged.
+    /// </summary>
+    public void SetProgressBar(WryProgressState? state, ulong? progress)
+        => RunOnMainThread(w => NativeMethods.wry_window_set_progress_bar(
+            w._nativePtr,
+            state.HasValue ? 1 : 0, (int)(state ?? 0),
+            progress.HasValue ? 1 : 0, progress ?? 0));
+
+    /// <summary>Set the position of the IME candidate window, in logical pixels relative to the window's content area.</summary>
+    public void SetImePosition(int x, int y)
+        => RunOnMainThread(w => NativeMethods.wry_window_set_ime_position(w._nativePtr, x, y));
+
+    // =======================================================================
+    // Drag operations / workspace visibility
+    // =======================================================================
+
+    /// <summary>
+    /// Begin dragging the window from its current cursor position (e.g. for a custom titlebar).
+    /// Call from a mouse-down handler. Returns false on failure.
+    /// Must be called from the main thread (event callback or dispatch).
+    /// </summary>
+    public bool DragWindow() => NativeMethods.wry_window_drag_window(_nativePtr);
+
+    /// <summary>
+    /// Begin resizing the window from its current cursor position in the given direction
+    /// (e.g. for a custom resize edge/corner). Call from a mouse-down handler. Returns false on failure.
+    /// Must be called from the main thread (event callback or dispatch).
+    /// </summary>
+    public bool DragResizeWindow(WryResizeDirection direction)
+        => NativeMethods.wry_window_drag_resize_window(_nativePtr, (int)direction);
+
+    /// <summary>Set whether the window is visible on all workspaces/spaces. macOS/Linux only; no-op on Windows.</summary>
+    public bool VisibleOnAllWorkspaces
+    {
+        set => RunOnMainThread(w => NativeMethods.wry_window_set_visible_on_all_workspaces(w._nativePtr, value));
+    }
+
     /// <summary>Set minimum window inner size in logical pixels. Use (0, 0) to clear the constraint.</summary>
     public (int Width, int Height) MinSize
     {
@@ -209,11 +397,15 @@ public sealed class WryWindow
         set => RunOnMainThread(w => NativeMethods.wry_window_set_minimized(w._nativePtr, value));
     }
 
-    /// <summary>Set always-on-top state.</summary>
+    /// <summary>Get or set always-on-top state.</summary>
     public bool Topmost
     {
+        get => NativeMethods.wry_window_get_topmost(_nativePtr);
         set => RunOnMainThread(w => NativeMethods.wry_window_set_topmost(w._nativePtr, value));
     }
+
+    /// <summary>Get whether the window currently has input focus.</summary>
+    public bool IsFocused => NativeMethods.wry_window_get_focused(_nativePtr);
 
     /// <summary>Get or set window visibility.</summary>
     public bool Visible
@@ -253,21 +445,24 @@ public sealed class WryWindow
         set => RunOnMainThread(w => NativeMethods.wry_window_set_always_on_bottom(w._nativePtr, value));
     }
 
-    /// <summary>Allow or prevent maximizing the window.</summary>
+    /// <summary>Get or set whether the window can be maximized.</summary>
     public bool Maximizable
     {
+        get => NativeMethods.wry_window_get_maximizable(_nativePtr);
         set => RunOnMainThread(w => NativeMethods.wry_window_set_maximizable(w._nativePtr, value));
     }
 
-    /// <summary>Allow or prevent minimizing the window.</summary>
+    /// <summary>Get or set whether the window can be minimized.</summary>
     public bool Minimizable
     {
+        get => NativeMethods.wry_window_get_minimizable(_nativePtr);
         set => RunOnMainThread(w => NativeMethods.wry_window_set_minimizable(w._nativePtr, value));
     }
 
-    /// <summary>Allow or prevent closing the window (e.g. close button).</summary>
+    /// <summary>Get or set whether the window can be closed (e.g. close button).</summary>
     public bool Closable
     {
+        get => NativeMethods.wry_window_get_closable(_nativePtr);
         set => RunOnMainThread(w => NativeMethods.wry_window_set_closable(w._nativePtr, value));
     }
 
@@ -707,7 +902,7 @@ public sealed class WryWindow
     /// <summary>
     /// Dispatch an action to run on the event loop (main) thread.
     /// Safe to call from any thread. Use this to avoid re-entrancy when calling from
-    /// within a native callback (e.g. tray/menu events).
+    /// within a native callback.
     /// </summary>
     public unsafe void Dispatch(Action<WryWindow> action)
     {
@@ -819,6 +1014,82 @@ public sealed class WryWindow
     {
         if (Recover(ctx) is { } win)
             win.FocusChanged?.Invoke(win, new FocusChangedEventArgs(focused != 0));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ThemeChangedBridge(int theme, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.ThemeChanged?.Invoke(win, new ThemeChangedEventArgs((WryTheme)theme));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void DecorationsClickBridge(nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.DecorationsClicked?.Invoke(win, EventArgs.Empty);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ScaleFactorChangedBridge(double scaleFactor, int suggestedWidth, int suggestedHeight, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.ScaleFactorChanged?.Invoke(win, new ScaleFactorChangedEventArgs(scaleFactor, suggestedWidth, suggestedHeight));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ModifiersChangedBridge(int modifiers, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.ModifiersChanged?.Invoke(win, new ModifiersChangedEventArgs((WryModifiers)modifiers));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CursorMovedBridge(int x, int y, int modifiers, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.CursorMoved?.Invoke(win, new CursorMovedEventArgs(x, y, (WryModifiers)modifiers));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CursorEnteredBridge(nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.CursorEntered?.Invoke(win, EventArgs.Empty);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void CursorLeftBridge(nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.CursorLeft?.Invoke(win, EventArgs.Empty);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void MouseWheelBridge(double dx, double dy, int isPixelDelta, int phase, int modifiers, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.MouseWheel?.Invoke(win, new MouseWheelEventArgs(dx, dy, isPixelDelta != 0, (WryTouchPhase)phase, (WryModifiers)modifiers));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void MouseInputBridge(int state, int button, int otherCode, int modifiers, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+            win.MouseInput?.Invoke(win, new MouseInputEventArgs(state == 0, (WryMouseButton)button, otherCode, (WryModifiers)modifiers));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void KeyboardBridge(int state, nint physicalKey, nint logicalKey, nint text, byte repeat, byte isSynthetic, int modifiers, nint ctx)
+    {
+        if (Recover(ctx) is { } win)
+        {
+            var physical = Marshal.PtrToStringUTF8(physicalKey) ?? "";
+            var logical = Marshal.PtrToStringUTF8(logicalKey) ?? "";
+            var textStr = text == 0 ? null : Marshal.PtrToStringUTF8(text);
+            win.KeyboardInput?.Invoke(win, new KeyEventArgs(
+                (WryKeyState)state, physical, logical, textStr, repeat != 0, isSynthetic != 0, (WryModifiers)modifiers));
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

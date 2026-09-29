@@ -43,69 +43,14 @@ namespace SampleApp
                 options.IconPath = iconPath;
 
             // This adds the bridge to the window options, so it will be attached to the window when it is created.
-            options.AddBridge(bridge); 
+            options.AddBridge(bridge);
 
-            var menu = new WryTrayMenu();
-            menu.AddItem("show", "Show Window");
-            menu.AddItem("hide", "Hide Window");
-            menu.AddSeparator();
-            menu.AddItem("new_window", "New Window");
-            menu.AddSeparator();
-            menu.AddItem("quit", "Quit");
-
-            var tray = app.CreateTrayIcon(new WryTrayIconCreateOptions
-            {
-                Tooltip = "Wry.NET Bridge App",
-                IconData = File.Exists(iconPath) ? File.ReadAllBytes(iconPath) : null,
-                Menu = menu,
-            });
-            
             app.CreateWindow(options: options, onCreated: window =>
             {
                 window.PageLoad += (_, e) =>
                 {
                     if (e.Event == WryPageLoadEvent.Finished)
                         window.Visible = true;
-                };
-
-                tray.MenuItemClicked += (_, e) =>
-                {
-                    switch (e.ItemId)
-                    {
-                        case "show":
-                            window.Visible = true;
-                            break;
-                        case "hide":
-                            window.Visible = false;
-                            break;
-                        case "new_window":
-                            var childOptions = new WryWindowCreateOptions
-                            {
-                                Title = "Child Window (dynamic)",
-                                Width = 600,
-                                Height = 400,
-                                Visible = false,
-                            };
-                            childOptions.SetFrontend(
-                                devUrl: devUrl,
-                                assembly: Assembly.GetExecutingAssembly(),
-                                pathFragment: "#/child",
-                                loggerFactory: loggerFactory);
-                            childOptions.AddBridge(bridge);
-                            app.CreateWindow(owner: window, options: childOptions, onCreated: child =>
-                            {
-                                child.PageLoad += (_, pe) =>
-                                {
-                                    if (pe.Event == WryPageLoadEvent.Finished)
-                                        child.Visible = true;
-                                };
-                            });
-                            break;
-                        case "quit":
-                            foreach (var w in app.Windows)
-                                w.Close();
-                            break;
-                    }
                 };
             });
 

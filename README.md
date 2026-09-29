@@ -38,8 +38,6 @@ Its portability relies on .NET rather than in producing different native target 
 - **Call context** — declare `CallContext` to receive the calling window in service methods (multi-window, parenting)
 - **Events** — push typed events from .NET to JavaScript via `bridge.Emit()`
 - **Single-file publishing** — embed frontend assets into the executable and serve via custom URI scheme
-- **System tray icons** — cross-platform tray icons with context menus, click events, and dynamic icon updates
-- **Native dialogs** — message, ask, confirm, open file/folder, save file via `WryDialog` or the bridge's built-in `DialogService` with modal parent support
 - **Cookie management** — get, set, and delete cookies via `WryWindow` (maps to `System.Net.Cookie`)
 - **Zero-config build** — MSBuild `.targets` auto-imported via NuGet; `dotnet build` does everything
 - **Framework agnostic** — works with React, Vue, Svelte, Angular, or plain TypeScript
@@ -48,7 +46,7 @@ Its portability relies on .NET rather than in producing different native target 
 
 | Project | What it does |
 |---------|----------------|
-| **wry-native** | Rust cdylib exposing a C API for wry (webview) + tao (windowing) + tray-icon (system tray). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.54.1 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md). |
+| **wry-native** | Rust cdylib exposing a C API for wry (webview) + tao (windowing). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.54.1 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md). |
 | **[Wry.NET](src/Wry.NET/README.md)** | Managed .NET 8 wrapper: P/Invoke bindings, events, and window lifecycle. NuGet: `Wry.NET`. |
 | **[Wry.NET.Bridge](src/Wry.NET.Bridge/README.md)** | Typed RPC bridge: C# services callable from TypeScript with auto-generated bindings. NuGet: `Wry.NET.Bridge`. Depends on Wry.NET. |
 | **Wry.NET.Bridge.Generator** | CLI that generates TypeScript from `[BridgeService]` assemblies. Used at build time by Wry.NET.Bridge. |

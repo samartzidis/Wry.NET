@@ -29,6 +29,134 @@ public enum WryScrollBarStyle
 }
 
 /// <summary>
+/// Mouse cursor icon shown while hovering over the window.
+/// </summary>
+public enum WryCursorIcon
+{
+    Default = 0,
+    Crosshair = 1,
+    Hand = 2,
+    Arrow = 3,
+    Move = 4,
+    Text = 5,
+    Wait = 6,
+    Help = 7,
+    Progress = 8,
+    NotAllowed = 9,
+    ContextMenu = 10,
+    Cell = 11,
+    VerticalText = 12,
+    Alias = 13,
+    Copy = 14,
+    NoDrop = 15,
+    Grab = 16,
+    Grabbing = 17,
+    AllScroll = 18,
+    ZoomIn = 19,
+    ZoomOut = 20,
+    EResize = 21,
+    NResize = 22,
+    NeResize = 23,
+    NwResize = 24,
+    SResize = 25,
+    SeResize = 26,
+    SwResize = 27,
+    WResize = 28,
+    EwResize = 29,
+    NsResize = 30,
+    NeswResize = 31,
+    NwseResize = 32,
+    ColResize = 33,
+    RowResize = 34,
+}
+
+/// <summary>
+/// Requested user attention level (e.g. taskbar flash / dock bounce).
+/// </summary>
+public enum WryUserAttentionType
+{
+    /// <summary>Clear any pending attention request.</summary>
+    None = 0,
+    /// <summary>Attracts attention until the application is in focus.</summary>
+    Critical = 1,
+    /// <summary>A less intense attention request (default on most platforms).</summary>
+    Informational = 2,
+}
+
+/// <summary>
+/// Taskbar progress indicator state.
+/// </summary>
+public enum WryProgressState
+{
+    None = 0,
+    Normal = 1,
+    Indeterminate = 2,
+    Paused = 3,
+    Error = 4,
+}
+
+/// <summary>
+/// Direction to drag-resize the window from, for a custom resize edge/corner.
+/// </summary>
+public enum WryResizeDirection
+{
+    East = 0,
+    North = 1,
+    NorthEast = 2,
+    NorthWest = 3,
+    South = 4,
+    SouthEast = 5,
+    SouthWest = 6,
+    West = 7,
+}
+
+/// <summary>
+/// Keyboard modifier keys held during a mouse or keyboard event.
+/// </summary>
+[Flags]
+public enum WryModifiers
+{
+    None = 0,
+    Shift = 1,
+    Control = 2,
+    Alt = 4,
+    /// <summary>The "Windows" key on PC, "Command" key on Mac.</summary>
+    Super = 8,
+}
+
+/// <summary>
+/// Mouse button involved in a <see cref="WryWindow.MouseInput"/> event.
+/// </summary>
+public enum WryMouseButton
+{
+    Left = 0,
+    Right = 1,
+    Middle = 2,
+    /// <summary>A button not covered by Left/Right/Middle; see the event's OtherCode.</summary>
+    Other = 3,
+}
+
+/// <summary>
+/// Phase of a mouse wheel / touchpad scroll gesture.
+/// </summary>
+public enum WryTouchPhase
+{
+    Started = 0,
+    Moved = 1,
+    Ended = 2,
+    Cancelled = 3,
+}
+
+/// <summary>
+/// Whether a key was pressed or released.
+/// </summary>
+public enum WryKeyState
+{
+    Pressed = 0,
+    Released = 1,
+}
+
+/// <summary>
 /// Background throttling policy for when the webview is not visible.
 /// macOS 14+ / iOS 17+ only.
 /// </summary>
@@ -66,75 +194,6 @@ public enum WryPageLoadEvent
     Started = 0,
     /// <summary>The page has finished loading.</summary>
     Finished = 1,
-}
-
-/// <summary>
-/// Type of tray icon event.
-/// </summary>
-public enum TrayIconEventType
-{
-    /// <summary>Single click on the tray icon.</summary>
-    Click = 0,
-    /// <summary>Double click on the tray icon.</summary>
-    DoubleClick = 1,
-    /// <summary>Mouse cursor entered the tray icon area.</summary>
-    Enter = 2,
-    /// <summary>Mouse cursor moved within the tray icon area.</summary>
-    Move = 3,
-    /// <summary>Mouse cursor left the tray icon area.</summary>
-    Leave = 4,
-}
-
-/// <summary>
-/// Mouse button involved in a tray icon event.
-/// </summary>
-public enum TrayMouseButton
-{
-    /// <summary>Left mouse button.</summary>
-    Left = 0,
-    /// <summary>Right mouse button.</summary>
-    Right = 1,
-    /// <summary>Middle mouse button.</summary>
-    Middle = 2,
-}
-
-/// <summary>
-/// State of the mouse button in a tray icon click event.
-/// </summary>
-public enum TrayMouseButtonState
-{
-    /// <summary>Button was released.</summary>
-    Up = 0,
-    /// <summary>Button was pressed.</summary>
-    Down = 1,
-}
-
-/// <summary>
-/// Dialog kind (icon / severity) for message, ask, and confirm dialogs.
-/// </summary>
-public enum WryDialogKind
-{
-    /// <summary>Information.</summary>
-    Info = 0,
-    /// <summary>Warning.</summary>
-    Warning = 1,
-    /// <summary>Error.</summary>
-    Error = 2,
-}
-
-/// <summary>
-/// Button set for message dialogs.
-/// </summary>
-public enum WryDialogButtons
-{
-    /// <summary>Single Ok button.</summary>
-    Ok = 0,
-    /// <summary>Ok and Cancel.</summary>
-    OkCancel = 1,
-    /// <summary>Yes and No.</summary>
-    YesNo = 2,
-    /// <summary>Yes, No, and Cancel.</summary>
-    YesNoCancel = 3,
 }
 
 // ---------------------------------------------------------------------------
@@ -197,9 +256,7 @@ public sealed class CloseRequestedEventArgs : EventArgs
 /// <summary>
 /// Event args raised when all windows have closed or when
 /// <see cref="WryApp.Exit"/> is called. Set <see cref="Cancel"/> to true to
-/// keep the event loop running (e.g. for tray-icon-only mode). If no handler
-/// cancels, the application exits and any remaining tray icons are removed
-/// automatically.
+/// keep the event loop running. If no handler cancels, the application exits.
 /// </summary>
 public sealed class ExitRequestedEventArgs : EventArgs
 {
@@ -275,6 +332,169 @@ public sealed class FocusChangedEventArgs : EventArgs
     public bool Focused { get; }
 
     public FocusChangedEventArgs(bool focused) => Focused = focused;
+}
+
+/// <summary>
+/// Event args raised when the OS theme (light/dark) changes.
+/// </summary>
+public sealed class ThemeChangedEventArgs : EventArgs
+{
+    /// <summary>The new theme.</summary>
+    public WryTheme Theme { get; }
+
+    public ThemeChangedEventArgs(WryTheme theme) => Theme = theme;
+}
+
+/// <summary>
+/// Event args raised when the window's DPI scale factor changes. The suggested
+/// size is informational only - it cannot be overridden through this event.
+/// </summary>
+public sealed class ScaleFactorChangedEventArgs : EventArgs
+{
+    /// <summary>The new DPI scale factor.</summary>
+    public double ScaleFactor { get; }
+
+    /// <summary>The OS-suggested new inner width, in physical pixels.</summary>
+    public int SuggestedWidth { get; }
+
+    /// <summary>The OS-suggested new inner height, in physical pixels.</summary>
+    public int SuggestedHeight { get; }
+
+    public ScaleFactorChangedEventArgs(double scaleFactor, int suggestedWidth, int suggestedHeight)
+    {
+        ScaleFactor = scaleFactor;
+        SuggestedWidth = suggestedWidth;
+        SuggestedHeight = suggestedHeight;
+    }
+}
+
+/// <summary>
+/// Event args raised when the keyboard modifier keys change.
+/// </summary>
+public sealed class ModifiersChangedEventArgs : EventArgs
+{
+    /// <summary>The current modifier keys held.</summary>
+    public WryModifiers Modifiers { get; }
+
+    public ModifiersChangedEventArgs(WryModifiers modifiers) => Modifiers = modifiers;
+}
+
+/// <summary>
+/// Event args raised when the cursor moves over the window.
+/// </summary>
+public sealed class CursorMovedEventArgs : EventArgs
+{
+    /// <summary>Cursor X position in physical pixels, relative to the top-left of the window.</summary>
+    public int X { get; }
+
+    /// <summary>Cursor Y position in physical pixels, relative to the top-left of the window.</summary>
+    public int Y { get; }
+
+    /// <summary>Modifier keys held at the time of the event.</summary>
+    public WryModifiers Modifiers { get; }
+
+    public CursorMovedEventArgs(int x, int y, WryModifiers modifiers)
+    {
+        X = x;
+        Y = y;
+        Modifiers = modifiers;
+    }
+}
+
+/// <summary>
+/// Event args raised for a mouse wheel or touchpad scroll gesture.
+/// </summary>
+public sealed class MouseWheelEventArgs : EventArgs
+{
+    /// <summary>Horizontal scroll delta. Line count if <see cref="IsPixelDelta"/> is false, physical pixels otherwise.</summary>
+    public double DeltaX { get; }
+
+    /// <summary>Vertical scroll delta. Line count if <see cref="IsPixelDelta"/> is false, physical pixels otherwise.</summary>
+    public double DeltaY { get; }
+
+    /// <summary>True if DeltaX/DeltaY are physical pixels (e.g. touchpad); false if line/row counts (e.g. mouse wheel).</summary>
+    public bool IsPixelDelta { get; }
+
+    /// <summary>Phase of the scroll gesture.</summary>
+    public WryTouchPhase Phase { get; }
+
+    /// <summary>Modifier keys held at the time of the event.</summary>
+    public WryModifiers Modifiers { get; }
+
+    public MouseWheelEventArgs(double deltaX, double deltaY, bool isPixelDelta, WryTouchPhase phase, WryModifiers modifiers)
+    {
+        DeltaX = deltaX;
+        DeltaY = deltaY;
+        IsPixelDelta = isPixelDelta;
+        Phase = phase;
+        Modifiers = modifiers;
+    }
+}
+
+/// <summary>
+/// Event args raised for a mouse button press or release.
+/// </summary>
+public sealed class MouseInputEventArgs : EventArgs
+{
+    /// <summary>True if the button was pressed, false if released.</summary>
+    public bool Pressed { get; }
+
+    /// <summary>Which button was involved.</summary>
+    public WryMouseButton Button { get; }
+
+    /// <summary>The raw platform button code when <see cref="Button"/> is <see cref="WryMouseButton.Other"/>; 0 otherwise.</summary>
+    public int OtherCode { get; }
+
+    /// <summary>Modifier keys held at the time of the event.</summary>
+    public WryModifiers Modifiers { get; }
+
+    public MouseInputEventArgs(bool pressed, WryMouseButton button, int otherCode, WryModifiers modifiers)
+    {
+        Pressed = pressed;
+        Button = button;
+        OtherCode = otherCode;
+        Modifiers = modifiers;
+    }
+}
+
+/// <summary>
+/// Event args raised for a raw keyboard key press or release. A text-input app should read
+/// typed text from the webview's own DOM/JS input events instead; this event is for apps that
+/// want raw key state outside the webview (global shortcuts, WASD-style movement, etc).
+/// </summary>
+public sealed class KeyEventArgs : EventArgs
+{
+    /// <summary>Whether the key was pressed or released.</summary>
+    public WryKeyState State { get; }
+
+    /// <summary>The layout-independent key position, e.g. "KeyA", "ArrowUp", "Enter".</summary>
+    public string PhysicalKey { get; }
+
+    /// <summary>The character/key produced under the active layout, e.g. "a", "A", "Enter", "Shift".</summary>
+    public string LogicalKey { get; }
+
+    /// <summary>Typed text for this keypress (may include dead-key composition), or null if none.</summary>
+    public string? Text { get; }
+
+    /// <summary>True if this is an auto-repeat from a held key.</summary>
+    public bool Repeat { get; }
+
+    /// <summary>True if this event was synthesized (e.g. to report keys already held when the window gained focus).</summary>
+    public bool IsSynthetic { get; }
+
+    /// <summary>Modifier keys held at the time of the event.</summary>
+    public WryModifiers Modifiers { get; }
+
+    public KeyEventArgs(WryKeyState state, string physicalKey, string logicalKey, string? text, bool repeat, bool isSynthetic, WryModifiers modifiers)
+    {
+        State = state;
+        PhysicalKey = physicalKey;
+        LogicalKey = logicalKey;
+        Text = text;
+        Repeat = repeat;
+        IsSynthetic = isSynthetic;
+        Modifiers = modifiers;
+    }
 }
 
 /// <summary>
@@ -390,68 +610,4 @@ public sealed class ProtocolResponse
     /// Access-Control-Allow-Origin, etc.
     /// </summary>
     public Dictionary<string, string>? Headers { get; set; }
-}
-
-/// <summary>
-/// Event args for tray icon events (click, double-click, mouse enter/move/leave).
-/// </summary>
-public sealed class TrayIconEventArgs : EventArgs
-{
-    /// <summary>The type of tray icon event.</summary>
-    public TrayIconEventType EventType { get; }
-
-    /// <summary>Mouse X position in physical pixels.</summary>
-    public double X { get; }
-
-    /// <summary>Mouse Y position in physical pixels.</summary>
-    public double Y { get; }
-
-    /// <summary>Tray icon rect X position.</summary>
-    public double IconX { get; }
-
-    /// <summary>Tray icon rect Y position.</summary>
-    public double IconY { get; }
-
-    /// <summary>Tray icon rect width.</summary>
-    public uint IconWidth { get; }
-
-    /// <summary>Tray icon rect height.</summary>
-    public uint IconHeight { get; }
-
-    /// <summary>Which mouse button was involved (for Click/DoubleClick events).</summary>
-    public TrayMouseButton Button { get; }
-
-    /// <summary>Mouse button state (for Click events).</summary>
-    public TrayMouseButtonState ButtonState { get; }
-
-    public TrayIconEventArgs(
-        TrayIconEventType eventType,
-        double x, double y,
-        double iconX, double iconY, uint iconWidth, uint iconHeight,
-        TrayMouseButton button, TrayMouseButtonState buttonState)
-    {
-        EventType = eventType;
-        X = x;
-        Y = y;
-        IconX = iconX;
-        IconY = iconY;
-        IconWidth = iconWidth;
-        IconHeight = iconHeight;
-        Button = button;
-        ButtonState = buttonState;
-    }
-}
-
-/// <summary>
-/// Event args for tray context menu item click events.
-/// </summary>
-public sealed class TrayMenuItemClickedEventArgs : EventArgs
-{
-    /// <summary>The string ID of the menu item that was clicked.</summary>
-    public string ItemId { get; }
-
-    public TrayMenuItemClickedEventArgs(string itemId)
-    {
-        ItemId = itemId;
-    }
 }

@@ -26,10 +26,14 @@ macro_rules! log_err {
 }
 
 use tao::dpi::{LogicalPosition, LogicalSize};
-use tao::event::{Event, StartCause, WindowEvent};
+use tao::event::{ElementState, Event, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
+use tao::keyboard::{Key, KeyCode, ModifiersState};
 use tao::platform::run_return::EventLoopExtRunReturn;
-use tao::window::{Fullscreen, Icon, Theme, Window, WindowBuilder as TaoWindowBuilder, WindowId};
+use tao::window::{
+    CursorIcon, Fullscreen, Icon, ProgressBarState, ProgressState, ResizeDirection, Theme,
+    UserAttentionType, Window, WindowBuilder as TaoWindowBuilder, WindowId,
+};
 
 use wry::{webview_version, WebContext, WebView, WebViewBuilder};
 
@@ -37,10 +41,6 @@ use wry::{webview_version, WebContext, WebView, WebViewBuilder};
 use tao::platform::windows::WindowBuilderExtWindows;
 #[cfg(target_os = "windows")]
 use wry::WebViewBuilderExtWindows;
-
-mod dialog;
-mod tray;
-use tray::{WryTray, TrayDispatchCallback};
 
 // ---------------------------------------------------------------------------
 // Callback type aliases (C function pointers)
@@ -78,6 +78,61 @@ type MoveCallback = extern "C" fn(c_int, c_int, *mut c_void);
 
 /// Window focus changed callback: fn(focused: bool, ctx: *mut c_void)
 type FocusCallback = extern "C" fn(bool, *mut c_void);
+
+/// Theme changed callback: fn(theme: c_int, ctx: *mut c_void)
+/// theme: 0 = auto/unknown, 1 = dark, 2 = light (matches wry_window_get_theme).
+type ThemeChangedCallback = extern "C" fn(c_int, *mut c_void);
+
+/// Decorations click callback: fn(ctx: *mut c_void)
+/// Fired when the user double-clicks the titlebar/decorations. Windows only; no
+/// callback on other platforms.
+type DecorationsClickCallback = extern "C" fn(*mut c_void);
+
+/// Scale factor (DPI) changed callback:
+///   fn(scale_factor: f64, suggested_width: c_int, suggested_height: c_int, ctx: *mut c_void)
+/// Informational only - the OS-suggested new inner size cannot be overridden through this API.
+type ScaleFactorChangedCallback = extern "C" fn(f64, c_int, c_int, *mut c_void);
+
+/// Modifiers changed callback: fn(modifiers: c_int, ctx: *mut c_void)
+/// modifiers: bit0=Shift, bit1=Control, bit2=Alt, bit3=Super.
+type ModifiersChangedCallback = extern "C" fn(c_int, *mut c_void);
+
+/// Cursor moved callback: fn(x: c_int, y: c_int, modifiers: c_int, ctx: *mut c_void)
+/// x, y are physical pixels relative to the top-left of the window (matches the
+/// Resized/Moved event convention). modifiers is the last known state from
+/// ModifiersChanged.
+type CursorMoveCallback = extern "C" fn(c_int, c_int, c_int, *mut c_void);
+
+/// Cursor entered/left callback: fn(ctx: *mut c_void)
+type CursorEnterLeaveCallback = extern "C" fn(*mut c_void);
+
+/// Mouse wheel callback:
+///   fn(dx: f64, dy: f64, is_pixel_delta: c_int, phase: c_int, modifiers: c_int, ctx: *mut c_void)
+/// is_pixel_delta: 0 = dx/dy are line/row counts (LineDelta), 1 = dx/dy are physical pixels (PixelDelta).
+/// phase: 0=Started, 1=Moved, 2=Ended, 3=Cancelled.
+type MouseWheelCallback = extern "C" fn(f64, f64, c_int, c_int, c_int, *mut c_void);
+
+/// Mouse button callback:
+///   fn(state: c_int, button: c_int, other_code: c_int, modifiers: c_int, ctx: *mut c_void)
+/// state: 0=Pressed, 1=Released. button: 0=Left, 1=Right, 2=Middle, 3=Other (see other_code).
+type MouseInputCallback = extern "C" fn(c_int, c_int, c_int, c_int, *mut c_void);
+
+/// Keyboard input callback:
+///   fn(state: c_int, physical_key: *const c_char, logical_key: *const c_char,
+///      text: *const c_char, repeat: bool, is_synthetic: bool, modifiers: c_int, ctx: *mut c_void)
+///
+/// - `state`: 0=Pressed, 1=Released
+/// - `physical_key`: the layout-independent key position, e.g. "KeyA", "ArrowUp", "Enter"
+/// - `logical_key`: the character/key produced under the active layout, e.g. "a", "A", "Enter";
+///   may be empty (not null) for a Dead key with no combining character
+/// - `text`: typed text for this keypress (may include dead-key composition); null if none
+/// - `repeat`: true if this is an auto-repeat from a held key
+///
+/// A text-input app should read typed text from the webview's own DOM/JS events; this
+/// callback exists for apps that want raw key state outside the webview (global shortcuts,
+/// WASD-style movement, etc).
+type KeyboardCallback =
+    extern "C" fn(c_int, *const c_char, *const c_char, *const c_char, bool, bool, c_int, *mut c_void);
 
 /// Dispatch callback: fn(window: *mut WryWindow, ctx: *mut c_void)
 type DispatchCallback = extern "C" fn(*mut WryWindow, *mut c_void);
@@ -142,20 +197,6 @@ pub(crate) enum UserEvent {
         window_id: usize,
         callback: DispatchCallback,
         ctx: usize, // *mut c_void stored as usize for Send
-    },
-    /// Forward a tray icon event from the global handler.
-    TrayEvent(tray_icon::TrayIconEvent),
-    /// Forward a tray menu event from the global handler.
-    TrayMenuEvent(tray_icon::menu::MenuEvent),
-    /// Execute a C callback on the event loop thread for a tray.
-    TrayDispatch {
-        tray_id: usize,
-        callback: TrayDispatchCallback,
-        ctx: usize,
-    },
-    /// Remove a tray icon and check exit condition.
-    TrayRemove {
-        tray_id: usize,
     },
     /// Programmatic exit request via wry_app_exit.
     RequestExit {
@@ -251,6 +292,8 @@ pub struct WryWindowConfig {
     /// Windows only. 0 = default, 1 = fluent overlay, 2 = none.
     pub scroll_bar_style: c_int,
     pub skip_taskbar: c_int,
+    /// macOS/Linux only; no-op on Windows.
+    pub visible_on_all_workspaces: c_int,
     pub content_protected: c_int,
     pub shadow: c_int,
     pub always_on_bottom: c_int,
@@ -276,6 +319,26 @@ pub struct WryWindowConfig {
     pub move_handler_ctx: *mut c_void,
     pub focus_handler: Option<FocusCallback>,
     pub focus_handler_ctx: *mut c_void,
+    pub theme_changed_handler: Option<ThemeChangedCallback>,
+    pub theme_changed_handler_ctx: *mut c_void,
+    pub decorations_click_handler: Option<DecorationsClickCallback>,
+    pub decorations_click_handler_ctx: *mut c_void,
+    pub scale_factor_handler: Option<ScaleFactorChangedCallback>,
+    pub scale_factor_handler_ctx: *mut c_void,
+    pub modifiers_handler: Option<ModifiersChangedCallback>,
+    pub modifiers_handler_ctx: *mut c_void,
+    pub cursor_moved_handler: Option<CursorMoveCallback>,
+    pub cursor_moved_handler_ctx: *mut c_void,
+    pub cursor_entered_handler: Option<CursorEnterLeaveCallback>,
+    pub cursor_entered_handler_ctx: *mut c_void,
+    pub cursor_left_handler: Option<CursorEnterLeaveCallback>,
+    pub cursor_left_handler_ctx: *mut c_void,
+    pub mouse_wheel_handler: Option<MouseWheelCallback>,
+    pub mouse_wheel_handler_ctx: *mut c_void,
+    pub mouse_input_handler: Option<MouseInputCallback>,
+    pub mouse_input_handler_ctx: *mut c_void,
+    pub keyboard_handler: Option<KeyboardCallback>,
+    pub keyboard_handler_ctx: *mut c_void,
     pub navigation_handler: Option<NavigationCallback>,
     pub navigation_handler_ctx: *mut c_void,
     pub page_load_handler: Option<PageLoadCallback>,
@@ -399,6 +462,7 @@ fn payload_from_config(config: *const WryWindowConfig) -> WindowCreatePayload {
         payload.scroll_bar_style = c.scroll_bar_style;
     }
     payload.skip_taskbar = c.skip_taskbar != 0;
+    payload.visible_on_all_workspaces = c.visible_on_all_workspaces != 0;
     payload.content_protected = c.content_protected != 0;
     payload.shadow = c.shadow != 0;
     payload.always_on_bottom = c.always_on_bottom != 0;
@@ -435,6 +499,36 @@ fn payload_from_config(config: *const WryWindowConfig) -> WindowCreatePayload {
     }
     if let Some(cb) = c.focus_handler {
         payload.focus_handler = Some((cb, c.focus_handler_ctx as usize));
+    }
+    if let Some(cb) = c.theme_changed_handler {
+        payload.theme_changed_handler = Some((cb, c.theme_changed_handler_ctx as usize));
+    }
+    if let Some(cb) = c.decorations_click_handler {
+        payload.decorations_click_handler = Some((cb, c.decorations_click_handler_ctx as usize));
+    }
+    if let Some(cb) = c.scale_factor_handler {
+        payload.scale_factor_handler = Some((cb, c.scale_factor_handler_ctx as usize));
+    }
+    if let Some(cb) = c.modifiers_handler {
+        payload.modifiers_handler = Some((cb, c.modifiers_handler_ctx as usize));
+    }
+    if let Some(cb) = c.cursor_moved_handler {
+        payload.cursor_moved_handler = Some((cb, c.cursor_moved_handler_ctx as usize));
+    }
+    if let Some(cb) = c.cursor_entered_handler {
+        payload.cursor_entered_handler = Some((cb, c.cursor_entered_handler_ctx as usize));
+    }
+    if let Some(cb) = c.cursor_left_handler {
+        payload.cursor_left_handler = Some((cb, c.cursor_left_handler_ctx as usize));
+    }
+    if let Some(cb) = c.mouse_wheel_handler {
+        payload.mouse_wheel_handler = Some((cb, c.mouse_wheel_handler_ctx as usize));
+    }
+    if let Some(cb) = c.mouse_input_handler {
+        payload.mouse_input_handler = Some((cb, c.mouse_input_handler_ctx as usize));
+    }
+    if let Some(cb) = c.keyboard_handler {
+        payload.keyboard_handler = Some((cb, c.keyboard_handler_ctx as usize));
     }
     if let Some(cb) = c.navigation_handler {
         payload.navigation_handler = Some((cb, c.navigation_handler_ctx as usize));
@@ -524,6 +618,7 @@ pub(crate) struct WindowCreatePayload {
     #[cfg(target_os = "windows")]
     pub scroll_bar_style: i32,
     pub skip_taskbar: bool,
+    pub visible_on_all_workspaces: bool,
     pub content_protected: bool,
     pub shadow: bool,
     pub always_on_bottom: bool,
@@ -544,6 +639,16 @@ pub(crate) struct WindowCreatePayload {
     pub resize_handler: Option<(ResizeCallback, usize)>,
     pub move_handler: Option<(MoveCallback, usize)>,
     pub focus_handler: Option<(FocusCallback, usize)>,
+    pub theme_changed_handler: Option<(ThemeChangedCallback, usize)>,
+    pub decorations_click_handler: Option<(DecorationsClickCallback, usize)>,
+    pub scale_factor_handler: Option<(ScaleFactorChangedCallback, usize)>,
+    pub modifiers_handler: Option<(ModifiersChangedCallback, usize)>,
+    pub cursor_moved_handler: Option<(CursorMoveCallback, usize)>,
+    pub cursor_entered_handler: Option<(CursorEnterLeaveCallback, usize)>,
+    pub cursor_left_handler: Option<(CursorEnterLeaveCallback, usize)>,
+    pub mouse_wheel_handler: Option<(MouseWheelCallback, usize)>,
+    pub mouse_input_handler: Option<(MouseInputCallback, usize)>,
+    pub keyboard_handler: Option<(KeyboardCallback, usize)>,
     pub navigation_handler: Option<(NavigationCallback, usize)>,
     pub page_load_handler: Option<(PageLoadCallback, usize)>,
     pub drag_drop_handler: Option<(DragDropCallback, usize)>,
@@ -591,6 +696,7 @@ impl Default for WindowCreatePayload {
             #[cfg(target_os = "windows")]
             scroll_bar_style: 0,
             skip_taskbar: false,
+            visible_on_all_workspaces: false,
             content_protected: false,
             shadow: true,
             always_on_bottom: false,
@@ -611,6 +717,16 @@ impl Default for WindowCreatePayload {
             resize_handler: None,
             move_handler: None,
             focus_handler: None,
+            theme_changed_handler: None,
+            decorations_click_handler: None,
+            scale_factor_handler: None,
+            modifiers_handler: None,
+            cursor_moved_handler: None,
+            cursor_entered_handler: None,
+            cursor_left_handler: None,
+            mouse_wheel_handler: None,
+            mouse_input_handler: None,
+            keyboard_handler: None,
             navigation_handler: None,
             page_load_handler: None,
             drag_drop_handler: None,
@@ -632,6 +748,19 @@ pub struct WryWindow {
     resize_handler: Option<(ResizeCallback, usize)>,
     move_handler: Option<(MoveCallback, usize)>,
     focus_handler: Option<(FocusCallback, usize)>,
+    theme_changed_handler: Option<(ThemeChangedCallback, usize)>,
+    decorations_click_handler: Option<(DecorationsClickCallback, usize)>,
+    scale_factor_handler: Option<(ScaleFactorChangedCallback, usize)>,
+    modifiers_handler: Option<(ModifiersChangedCallback, usize)>,
+    cursor_moved_handler: Option<(CursorMoveCallback, usize)>,
+    cursor_entered_handler: Option<(CursorEnterLeaveCallback, usize)>,
+    cursor_left_handler: Option<(CursorEnterLeaveCallback, usize)>,
+    mouse_wheel_handler: Option<(MouseWheelCallback, usize)>,
+    mouse_input_handler: Option<(MouseInputCallback, usize)>,
+    keyboard_handler: Option<(KeyboardCallback, usize)>,
+    /// Cached modifier keys state, updated only by ModifiersChanged (per-event
+    /// `modifiers` fields on other WindowEvent variants are deprecated by tao).
+    modifiers: ModifiersState,
 
     // --- Live objects (populated during create()) ---
     pub(crate) window: Option<Window>,
@@ -652,6 +781,17 @@ impl WryWindow {
             resize_handler: None,
             move_handler: None,
             focus_handler: None,
+            theme_changed_handler: None,
+            decorations_click_handler: None,
+            scale_factor_handler: None,
+            modifiers_handler: None,
+            cursor_moved_handler: None,
+            cursor_entered_handler: None,
+            cursor_left_handler: None,
+            mouse_wheel_handler: None,
+            mouse_input_handler: None,
+            keyboard_handler: None,
+            modifiers: ModifiersState::empty(),
             window: None,
             webview: None,
             web_context: None,
@@ -682,7 +822,8 @@ impl WryWindow {
             .with_maximizable(payload.maximizable)
             .with_minimizable(payload.minimizable)
             .with_closable(payload.closable)
-            .with_focusable(payload.focusable);
+            .with_focusable(payload.focusable)
+            .with_visible_on_all_workspaces(payload.visible_on_all_workspaces);
 
         #[cfg(target_os = "windows")]
         {
@@ -959,6 +1100,16 @@ impl WryWindow {
         self.resize_handler = payload.resize_handler;
         self.move_handler = payload.move_handler;
         self.focus_handler = payload.focus_handler;
+        self.theme_changed_handler = payload.theme_changed_handler;
+        self.decorations_click_handler = payload.decorations_click_handler;
+        self.scale_factor_handler = payload.scale_factor_handler;
+        self.modifiers_handler = payload.modifiers_handler;
+        self.cursor_moved_handler = payload.cursor_moved_handler;
+        self.cursor_entered_handler = payload.cursor_entered_handler;
+        self.cursor_left_handler = payload.cursor_left_handler;
+        self.mouse_wheel_handler = payload.mouse_wheel_handler;
+        self.mouse_input_handler = payload.mouse_input_handler;
+        self.keyboard_handler = payload.keyboard_handler;
 
         if payload.minimized {
             if let Some(ref w) = self.window {
@@ -979,9 +1130,6 @@ pub struct WryApp {
     windows: HashMap<usize, WryWindow>,
     payloads: HashMap<usize, WindowCreatePayload>,
     next_window_id: usize,
-    pub(crate) trays: HashMap<usize, WryTray>,
-    pub(crate) tray_payloads: HashMap<usize, tray::TrayCreatePayload>,
-    pub(crate) next_tray_id: usize,
     exit_requested_handler: Option<(ExitRequestedCallback, usize)>,
     /// Set to true when the event loop is running (inside run_return). Used to decide initial vs dynamic window creation.
     run_started: Arc<AtomicBool>,
@@ -1033,9 +1181,6 @@ pub extern "C" fn wry_app_new() -> *mut WryApp {
         windows: HashMap::new(),
         payloads: HashMap::new(),
         next_window_id: 1,
-        trays: HashMap::new(),
-        tray_payloads: HashMap::new(),
-        next_tray_id: 1,
         exit_requested_handler: None,
         run_started: Arc::new(AtomicBool::new(false)),
         window_created_handler: None,
@@ -1064,11 +1209,6 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
     let mut live_windows: HashMap<WindowId, WryWindow> = HashMap::new();
     let mut id_to_window_id: HashMap<usize, WindowId> = HashMap::new();
 
-    // Move trays out of the app struct.
-    let mut pending_trays: Vec<WryTray> = app.trays.drain().map(|(_, t)| t).collect();
-    let mut pending_tray_payloads: HashMap<usize, tray::TrayCreatePayload> = app.tray_payloads.drain().collect();
-    let mut live_trays: HashMap<usize, WryTray> = HashMap::new();
-
     // Exit-requested callback (fired when all windows are closed).
     let exit_requested_handler = app.exit_requested_handler.take();
     let window_created_handler = app.window_created_handler.take();
@@ -1076,9 +1216,6 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
     let window_destroyed_handler = app.window_destroyed_handler.take();
 
     let run_started = app.run_started.clone();
-
-    // Wire up tray icon / menu event handlers to forward into the event loop.
-    tray::setup_tray_event_handlers(&app.proxy);
 
     // Use run_return so we return to the caller instead of calling process::exit.
     event_loop.run_return(move |event, event_loop_target, control_flow| {
@@ -1124,14 +1261,6 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                         }
                     }
                 }
-                // Materialize all pending tray icons.
-                for mut tray in pending_trays.drain(..) {
-                    let our_id = tray.id;
-                    if let Some(payload) = pending_tray_payloads.remove(&our_id) {
-                        tray.create(&payload);
-                    }
-                    live_trays.insert(our_id, tray);
-                }
             }
 
             Event::WindowEvent {
@@ -1158,7 +1287,6 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                                         true
                                     };
                                     if should_exit {
-                                        live_trays.clear();
                                         *control_flow = ControlFlow::Exit;
                                     }
                                 }
@@ -1180,7 +1308,6 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                                         true
                                     };
                                     if should_exit {
-                                        live_trays.clear();
                                         *control_flow = ControlFlow::Exit;
                                     }
                                 }
@@ -1203,6 +1330,99 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                         WindowEvent::Focused(focused) => {
                             if let Some((cb, ctx)) = win.focus_handler {
                                 cb(*focused, ctx as *mut c_void);
+                            }
+                        }
+                        WindowEvent::ThemeChanged(theme) => {
+                            if let Some((cb, ctx)) = win.theme_changed_handler {
+                                cb(theme_to_c(theme), ctx as *mut c_void);
+                            }
+                        }
+                        WindowEvent::DecorationsClick => {
+                            if let Some((cb, ctx)) = win.decorations_click_handler {
+                                cb(ctx as *mut c_void);
+                            }
+                        }
+                        WindowEvent::ScaleFactorChanged { scale_factor, new_inner_size } => {
+                            if let Some((cb, ctx)) = win.scale_factor_handler {
+                                cb(
+                                    *scale_factor,
+                                    new_inner_size.width as c_int,
+                                    new_inner_size.height as c_int,
+                                    ctx as *mut c_void,
+                                );
+                            }
+                        }
+                        WindowEvent::ModifiersChanged(modifiers) => {
+                            win.modifiers = *modifiers;
+                            if let Some((cb, ctx)) = win.modifiers_handler {
+                                cb(modifiers_to_c(modifiers), ctx as *mut c_void);
+                            }
+                        }
+                        WindowEvent::CursorMoved { position, .. } => {
+                            if let Some((cb, ctx)) = win.cursor_moved_handler {
+                                cb(
+                                    position.x as c_int,
+                                    position.y as c_int,
+                                    modifiers_to_c(&win.modifiers),
+                                    ctx as *mut c_void,
+                                );
+                            }
+                        }
+                        WindowEvent::CursorEntered { .. } => {
+                            if let Some((cb, ctx)) = win.cursor_entered_handler {
+                                cb(ctx as *mut c_void);
+                            }
+                        }
+                        WindowEvent::CursorLeft { .. } => {
+                            if let Some((cb, ctx)) = win.cursor_left_handler {
+                                cb(ctx as *mut c_void);
+                            }
+                        }
+                        WindowEvent::MouseWheel { delta, phase, .. } => {
+                            if let Some((cb, ctx)) = win.mouse_wheel_handler {
+                                let (dx, dy, is_pixel_delta) = match delta {
+                                    MouseScrollDelta::LineDelta(x, y) => (*x as f64, *y as f64, 0),
+                                    MouseScrollDelta::PixelDelta(pos) => (pos.x, pos.y, 1),
+                                    _ => (0.0, 0.0, 0),
+                                };
+                                cb(
+                                    dx,
+                                    dy,
+                                    is_pixel_delta,
+                                    touch_phase_to_c(phase),
+                                    modifiers_to_c(&win.modifiers),
+                                    ctx as *mut c_void,
+                                );
+                            }
+                        }
+                        WindowEvent::MouseInput { state, button, .. } => {
+                            if let Some((cb, ctx)) = win.mouse_input_handler {
+                                let (btn, other_code) = mouse_button_to_c(button);
+                                cb(
+                                    element_state_to_c(state),
+                                    btn,
+                                    other_code,
+                                    modifiers_to_c(&win.modifiers),
+                                    ctx as *mut c_void,
+                                );
+                            }
+                        }
+                        WindowEvent::KeyboardInput { event, is_synthetic, .. } => {
+                            if let Some((cb, ctx)) = win.keyboard_handler {
+                                let phys = CString::new(key_code_to_string(&event.physical_key)).unwrap_or_default();
+                                let logi = CString::new(logical_key_to_string(&event.logical_key)).unwrap_or_default();
+                                let text = event.text.and_then(|t| CString::new(t).ok());
+                                let text_ptr = text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr());
+                                cb(
+                                    element_state_to_c(&event.state),
+                                    phys.as_ptr(),
+                                    logi.as_ptr(),
+                                    text_ptr,
+                                    event.repeat,
+                                    *is_synthetic,
+                                    modifiers_to_c(&win.modifiers),
+                                    ctx as *mut c_void,
+                                );
                             }
                         }
                         _ => {}
@@ -1237,41 +1457,9 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                                 true
                             };
                             if should_exit {
-                                live_trays.clear();
                                 *control_flow = ControlFlow::Exit;
                             }
                         }
-                    }
-                }
-
-                UserEvent::TrayEvent(ref event) => {
-                    if let Ok(our_id) = event.id().as_ref().parse::<usize>() {
-                        if let Some(t) = live_trays.get(&our_id) {
-                            t.handle_tray_event(event);
-                        }
-                    }
-                }
-
-                UserEvent::TrayMenuEvent(ref event) => {
-                    let menu_id: &str = event.id.as_ref();
-                    for t in live_trays.values() {
-                        if t.live_items.contains_key(menu_id) {
-                            t.handle_menu_event(menu_id);
-                            break;
-                        }
-                    }
-                }
-
-                UserEvent::TrayDispatch { tray_id, callback, ctx } => {
-                    if let Some(t) = live_trays.get_mut(&tray_id) {
-                        t.handle_dispatch(callback, ctx);
-                    }
-                }
-
-                UserEvent::TrayRemove { tray_id } => {
-                    live_trays.remove(&tray_id);
-                    if live_windows.is_empty() && live_trays.is_empty() {
-                        *control_flow = ControlFlow::Exit;
                     }
                 }
 
@@ -1282,7 +1470,6 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                         true
                     };
                     if should_exit {
-                        live_trays.clear();
                         *control_flow = ControlFlow::Exit;
                     }
                 }
@@ -1386,8 +1573,8 @@ pub extern "C" fn wry_app_on_window_destroyed(
 
 /// Request the application to exit with the given exit code.
 /// This fires the exit-requested callback (if registered) with has_code=true.
-/// If the callback allows exit (or none is registered), the event loop exits
-/// and any remaining tray icons are removed. Safe to call from any thread.
+/// If the callback allows exit (or none is registered), the event loop exits.
+/// Safe to call from any thread.
 #[no_mangle]
 pub extern "C" fn wry_app_exit(app: *mut WryApp, code: c_int) {
     if app.is_null() { return; }
@@ -1755,6 +1942,422 @@ pub extern "C" fn wry_window_get_decorated(win: *mut WryWindow) -> bool {
     }
 }
 
+/// Get whether the window currently has input focus.
+#[no_mangle]
+pub extern "C" fn wry_window_get_focused(win: *mut WryWindow) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        w.is_focused()
+    } else {
+        false
+    }
+}
+
+/// Get whether the window is always on top.
+#[no_mangle]
+pub extern "C" fn wry_window_get_topmost(win: *mut WryWindow) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        w.is_always_on_top()
+    } else {
+        false
+    }
+}
+
+/// Get whether the window can be maximized.
+#[no_mangle]
+pub extern "C" fn wry_window_get_maximizable(win: *mut WryWindow) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        w.is_maximizable()
+    } else {
+        false
+    }
+}
+
+/// Get whether the window can be minimized.
+#[no_mangle]
+pub extern "C" fn wry_window_get_minimizable(win: *mut WryWindow) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        w.is_minimizable()
+    } else {
+        false
+    }
+}
+
+/// Get whether the window can be closed.
+#[no_mangle]
+pub extern "C" fn wry_window_get_closable(win: *mut WryWindow) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        w.is_closable()
+    } else {
+        false
+    }
+}
+
+/// Get the current window position in logical pixels, excluding decorations
+/// (title bar, borders). Returns false if unsupported on this platform.
+#[no_mangle]
+pub extern "C" fn wry_window_get_inner_position(
+    win: *mut WryWindow,
+    x: *mut c_int,
+    y: *mut c_int,
+) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        match w.inner_position() {
+            Ok(pos) => {
+                let scale = w.scale_factor();
+                let logical = pos.to_logical::<i32>(scale);
+                if !x.is_null() {
+                    unsafe { *x = logical.x };
+                }
+                if !y.is_null() {
+                    unsafe { *y = logical.y };
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    } else {
+        false
+    }
+}
+
+/// Get the current window size in logical pixels, including decorations
+/// (title bar, borders).
+#[no_mangle]
+pub extern "C" fn wry_window_get_outer_size(
+    win: *mut WryWindow,
+    width: *mut c_int,
+    height: *mut c_int,
+) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        let size = w.outer_size();
+        let scale = w.scale_factor();
+        let logical = size.to_logical::<i32>(scale);
+        if !width.is_null() {
+            unsafe { *width = logical.width };
+        }
+        if !height.is_null() {
+            unsafe { *height = logical.height };
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cursor control
+// ---------------------------------------------------------------------------
+
+/// Map a c_int (matching the order of `WryCursorIcon` in C#) to a tao CursorIcon.
+/// Out-of-range values fall back to `Default`.
+fn cursor_icon_from_c(v: c_int) -> CursorIcon {
+    match v {
+        0 => CursorIcon::Default,
+        1 => CursorIcon::Crosshair,
+        2 => CursorIcon::Hand,
+        3 => CursorIcon::Arrow,
+        4 => CursorIcon::Move,
+        5 => CursorIcon::Text,
+        6 => CursorIcon::Wait,
+        7 => CursorIcon::Help,
+        8 => CursorIcon::Progress,
+        9 => CursorIcon::NotAllowed,
+        10 => CursorIcon::ContextMenu,
+        11 => CursorIcon::Cell,
+        12 => CursorIcon::VerticalText,
+        13 => CursorIcon::Alias,
+        14 => CursorIcon::Copy,
+        15 => CursorIcon::NoDrop,
+        16 => CursorIcon::Grab,
+        17 => CursorIcon::Grabbing,
+        18 => CursorIcon::AllScroll,
+        19 => CursorIcon::ZoomIn,
+        20 => CursorIcon::ZoomOut,
+        21 => CursorIcon::EResize,
+        22 => CursorIcon::NResize,
+        23 => CursorIcon::NeResize,
+        24 => CursorIcon::NwResize,
+        25 => CursorIcon::SResize,
+        26 => CursorIcon::SeResize,
+        27 => CursorIcon::SwResize,
+        28 => CursorIcon::WResize,
+        29 => CursorIcon::EwResize,
+        30 => CursorIcon::NsResize,
+        31 => CursorIcon::NeswResize,
+        32 => CursorIcon::NwseResize,
+        33 => CursorIcon::ColResize,
+        34 => CursorIcon::RowResize,
+        _ => CursorIcon::Default,
+    }
+}
+
+/// Set the cursor icon shown while hovering over the window. `icon` matches
+/// the order of the C# `WryCursorIcon` enum.
+#[no_mangle]
+pub extern "C" fn wry_window_set_cursor_icon(win: *mut WryWindow, icon: c_int) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_cursor_icon(cursor_icon_from_c(icon));
+    }
+}
+
+/// Set the cursor position in logical pixels, relative to the top-left of the
+/// window's content area (not the screen). Returns false if unsupported on
+/// this platform.
+#[no_mangle]
+pub extern "C" fn wry_window_set_cursor_position(win: *mut WryWindow, x: c_int, y: c_int) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_cursor_position(LogicalPosition::new(x, y)).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Grab or release the cursor, confining it to the window and hiding the OS
+/// cursor while grabbed. Returns false if unsupported on this platform.
+/// Note (macOS): grabbing locks the cursor at a fixed location rather than
+/// confining it to the window, which can look visually awkward.
+#[no_mangle]
+pub extern "C" fn wry_window_set_cursor_grab(win: *mut WryWindow, grab: bool) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_cursor_grab(grab).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Show or hide the OS cursor while it is over the window.
+#[no_mangle]
+pub extern "C" fn wry_window_set_cursor_visible(win: *mut WryWindow, visible: bool) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_cursor_visible(visible);
+    }
+}
+
+/// When true, the window ignores all mouse events, letting them pass through
+/// to whatever is behind it. Returns false if unsupported on this platform.
+#[no_mangle]
+pub extern "C" fn wry_window_set_ignore_cursor_events(win: *mut WryWindow, ignore: bool) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_ignore_cursor_events(ignore).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Get the current cursor position in logical pixels, relative to the
+/// top-left of the screen. Returns false if unsupported on this platform.
+/// Note the asymmetry with `wry_window_set_cursor_position` (window-relative):
+/// this is inherited from tao itself (`Window::cursor_position` reads the raw
+/// OS pointer position; `Window::set_cursor_position` takes window coordinates
+/// and converts them internally).
+#[no_mangle]
+pub extern "C" fn wry_window_get_cursor_position(
+    win: *mut WryWindow,
+    x: *mut c_int,
+    y: *mut c_int,
+) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &*win };
+    if let Some(ref w) = win.window {
+        match w.cursor_position() {
+            Ok(pos) => {
+                let scale = w.scale_factor();
+                let logical = pos.to_logical::<i32>(scale);
+                if !x.is_null() {
+                    unsafe { *x = logical.x };
+                }
+                if !y.is_null() {
+                    unsafe { *y = logical.y };
+                }
+                true
+            }
+            Err(_) => false,
+        }
+    } else {
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Attention / taskbar / IME position
+// ---------------------------------------------------------------------------
+
+/// Request user attention (e.g. taskbar flash / dock bounce). `kind`: 0 = clear,
+/// 1 = Critical, 2 = Informational.
+#[no_mangle]
+pub extern "C" fn wry_window_request_user_attention(win: *mut WryWindow, kind: c_int) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        let attention = match kind {
+            1 => Some(UserAttentionType::Critical),
+            2 => Some(UserAttentionType::Informational),
+            _ => None,
+        };
+        w.request_user_attention(attention);
+    }
+}
+
+/// Set the taskbar progress indicator.
+/// `has_state` / `state`: 0=None, 1=Normal, 2=Indeterminate, 3=Paused, 4=Error (ignored if has_state is 0).
+/// `has_progress` / `progress`: progress value, 0-100 scale is up to the caller's convention (ignored if has_progress is 0).
+#[no_mangle]
+pub extern "C" fn wry_window_set_progress_bar(
+    win: *mut WryWindow,
+    has_state: c_int,
+    state: c_int,
+    has_progress: c_int,
+    progress: u64,
+) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        let state = if has_state != 0 {
+            Some(match state {
+                1 => ProgressState::Normal,
+                2 => ProgressState::Indeterminate,
+                3 => ProgressState::Paused,
+                4 => ProgressState::Error,
+                _ => ProgressState::None,
+            })
+        } else {
+            None
+        };
+        let progress = if has_progress != 0 { Some(progress) } else { None };
+        w.set_progress_bar(ProgressBarState {
+            state,
+            progress,
+            desktop_filename: None,
+        });
+    }
+}
+
+/// Set the position of the IME candidate window, in logical pixels relative
+/// to the window's content area.
+#[no_mangle]
+pub extern "C" fn wry_window_set_ime_position(win: *mut WryWindow, x: c_int, y: c_int) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_ime_position(LogicalPosition::new(x, y));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drag operations / workspace visibility
+// ---------------------------------------------------------------------------
+
+/// Map a c_int (matching the order of `WryResizeDirection` in C#) to a tao ResizeDirection.
+fn resize_direction_from_c(v: c_int) -> ResizeDirection {
+    match v {
+        1 => ResizeDirection::North,
+        2 => ResizeDirection::NorthEast,
+        3 => ResizeDirection::NorthWest,
+        4 => ResizeDirection::South,
+        5 => ResizeDirection::SouthEast,
+        6 => ResizeDirection::SouthWest,
+        7 => ResizeDirection::West,
+        _ => ResizeDirection::East,
+    }
+}
+
+/// Begin dragging the window from its current cursor position (e.g. for a
+/// custom titlebar). Call from a mouse-down handler. Returns false on failure.
+#[no_mangle]
+pub extern "C" fn wry_window_drag_window(win: *mut WryWindow) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.drag_window().is_ok()
+    } else {
+        false
+    }
+}
+
+/// Begin resizing the window from its current cursor position in the given
+/// direction (matching the order of `WryResizeDirection` in C#). Call from a
+/// mouse-down handler on a custom resize edge/corner. Returns false on failure.
+#[no_mangle]
+pub extern "C" fn wry_window_drag_resize_window(win: *mut WryWindow, direction: c_int) -> bool {
+    if win.is_null() {
+        return false;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.drag_resize_window(resize_direction_from_c(direction)).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Set whether the window is visible on all workspaces/spaces. No-op on
+/// platforms where this concept doesn't apply (e.g. Windows).
+#[no_mangle]
+pub extern "C" fn wry_window_set_visible_on_all_workspaces(win: *mut WryWindow, visible: bool) {
+    if win.is_null() {
+        return;
+    }
+    let win = unsafe { &mut *win };
+    if let Some(ref w) = win.window {
+        w.set_visible_on_all_workspaces(visible);
+    }
+}
+
 /// Get current window theme. Returns 0 = auto/unknown, 1 = dark, 2 = light.
 /// Call from a callback with the WryWindow pointer.
 #[no_mangle]
@@ -1764,13 +2367,90 @@ pub extern "C" fn wry_window_get_theme(win: *mut WryWindow) -> c_int {
     }
     let win = unsafe { &*win };
     if let Some(ref w) = win.window {
-        match w.theme() {
-            Theme::Dark => 1,
-            Theme::Light => 2,
-            _ => 0,
-        }
+        theme_to_c(&w.theme())
     } else {
         0
+    }
+}
+
+/// Map a tao Theme to 0 = auto/unknown, 1 = dark, 2 = light.
+fn theme_to_c(theme: &Theme) -> c_int {
+    match theme {
+        Theme::Dark => 1,
+        Theme::Light => 2,
+        _ => 0,
+    }
+}
+
+/// Map a tao ModifiersState to a bitmask: bit0=Shift, bit1=Control, bit2=Alt, bit3=Super.
+fn modifiers_to_c(m: &ModifiersState) -> c_int {
+    let mut bits = 0;
+    if m.shift_key() {
+        bits |= 1;
+    }
+    if m.control_key() {
+        bits |= 2;
+    }
+    if m.alt_key() {
+        bits |= 4;
+    }
+    if m.super_key() {
+        bits |= 8;
+    }
+    bits
+}
+
+/// Map a tao MouseButton to (button, other_code): 0=Left, 1=Right, 2=Middle, 3=Other(code).
+fn mouse_button_to_c(b: &MouseButton) -> (c_int, c_int) {
+    match b {
+        MouseButton::Left => (0, 0),
+        MouseButton::Right => (1, 0),
+        MouseButton::Middle => (2, 0),
+        MouseButton::Other(code) => (3, *code as c_int),
+        _ => (3, 0),
+    }
+}
+
+/// Map a tao ElementState to 0=Pressed, 1=Released.
+fn element_state_to_c(s: &ElementState) -> c_int {
+    match s {
+        ElementState::Pressed => 0,
+        ElementState::Released => 1,
+        _ => 1,
+    }
+}
+
+/// Map a tao TouchPhase to 0=Started, 1=Moved, 2=Ended, 3=Cancelled.
+fn touch_phase_to_c(p: &TouchPhase) -> c_int {
+    match p {
+        TouchPhase::Started => 0,
+        TouchPhase::Moved => 1,
+        TouchPhase::Ended => 2,
+        TouchPhase::Cancelled => 3,
+        _ => 3,
+    }
+}
+
+/// Map a tao KeyCode to its W3C `code` name (e.g. "KeyA", "ArrowUp", "Enter").
+/// KeyCode's unit variants already match the spec names via Debug, so this only
+/// needs to special-case the one data-carrying variant.
+fn key_code_to_string(code: &KeyCode) -> String {
+    match code {
+        KeyCode::Unidentified(_) => "Unidentified".to_string(),
+        other => format!("{:?}", other),
+    }
+}
+
+/// Map a tao Key to its W3C `key` value (e.g. "a", "A", "Enter", "Shift").
+/// Key's unit variants already match the spec names via Debug, so this only
+/// needs to special-case the data-carrying variants.
+fn logical_key_to_string(key: &Key<'_>) -> String {
+    match key {
+        Key::Character(s) => s.to_string(),
+        Key::Dead(Some(c)) => c.to_string(),
+        Key::Dead(None) => String::new(),
+        Key::Unidentified(_) => "Unidentified".to_string(),
+        other => format!("{:?}", other),
     }
 }
 
@@ -2767,7 +3447,13 @@ pub extern "C" fn wry_window_delete_cookie(
 mod tests {
     use std::ffi::{CStr, CString};
 
-    use super::{c_str_to_string, decode_icon_from_bytes};
+    use super::{
+        c_str_to_string, cursor_icon_from_c, decode_icon_from_bytes, key_code_to_string,
+        logical_key_to_string, modifiers_to_c, mouse_button_to_c, theme_to_c,
+    };
+    use tao::keyboard::{Key, KeyCode, ModifiersState, NativeKeyCode};
+    use tao::event::MouseButton;
+    use tao::window::{CursorIcon, Theme};
 
     // ---------------------------------------------------------------------------
     // c_str_to_string
@@ -2819,6 +3505,108 @@ mod tests {
         ];
         let icon = decode_icon_from_bytes(MINIMAL_PNG);
         assert!(icon.is_some());
+    }
+
+    // ---------------------------------------------------------------------------
+    // key_code_to_string / logical_key_to_string
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn key_code_to_string_unit_variant_matches_spec_name() {
+        assert_eq!(key_code_to_string(&KeyCode::KeyA), "KeyA");
+        assert_eq!(key_code_to_string(&KeyCode::ArrowUp), "ArrowUp");
+        assert_eq!(key_code_to_string(&KeyCode::Enter), "Enter");
+    }
+
+    #[test]
+    fn key_code_to_string_unidentified_returns_fixed_string() {
+        assert_eq!(
+            key_code_to_string(&KeyCode::Unidentified(NativeKeyCode::Unidentified)),
+            "Unidentified"
+        );
+    }
+
+    #[test]
+    fn logical_key_to_string_character_returns_the_character() {
+        assert_eq!(logical_key_to_string(&Key::Character("a")), "a");
+        assert_eq!(logical_key_to_string(&Key::Character("€")), "€");
+    }
+
+    #[test]
+    fn logical_key_to_string_dead_with_char_returns_the_char() {
+        assert_eq!(logical_key_to_string(&Key::Dead(Some('`'))), "`");
+    }
+
+    #[test]
+    fn logical_key_to_string_dead_without_char_returns_empty() {
+        assert_eq!(logical_key_to_string(&Key::Dead(None)), "");
+    }
+
+    #[test]
+    fn logical_key_to_string_unidentified_returns_fixed_string() {
+        assert_eq!(
+            logical_key_to_string(&Key::Unidentified(NativeKeyCode::Unidentified)),
+            "Unidentified"
+        );
+    }
+
+    #[test]
+    fn logical_key_to_string_unit_variant_matches_spec_name() {
+        assert_eq!(logical_key_to_string(&Key::Enter), "Enter");
+        assert_eq!(logical_key_to_string(&Key::Shift), "Shift");
+    }
+
+    // ---------------------------------------------------------------------------
+    // modifiers_to_c
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn modifiers_to_c_empty_is_zero() {
+        assert_eq!(modifiers_to_c(&ModifiersState::empty()), 0);
+    }
+
+    #[test]
+    fn modifiers_to_c_combines_bits() {
+        let m = ModifiersState::SHIFT | ModifiersState::ALT;
+        assert_eq!(modifiers_to_c(&m), 1 | 4);
+    }
+
+    // ---------------------------------------------------------------------------
+    // mouse_button_to_c
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn mouse_button_to_c_maps_named_buttons() {
+        assert_eq!(mouse_button_to_c(&MouseButton::Left), (0, 0));
+        assert_eq!(mouse_button_to_c(&MouseButton::Right), (1, 0));
+        assert_eq!(mouse_button_to_c(&MouseButton::Middle), (2, 0));
+    }
+
+    #[test]
+    fn mouse_button_to_c_other_carries_code() {
+        assert_eq!(mouse_button_to_c(&MouseButton::Other(7)), (3, 7));
+    }
+
+    // ---------------------------------------------------------------------------
+    // theme_to_c / cursor_icon_from_c
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn theme_to_c_maps_dark_and_light() {
+        assert_eq!(theme_to_c(&Theme::Dark), 1);
+        assert_eq!(theme_to_c(&Theme::Light), 2);
+    }
+
+    #[test]
+    fn cursor_icon_from_c_maps_known_values() {
+        assert_eq!(cursor_icon_from_c(0), CursorIcon::Default);
+        assert_eq!(cursor_icon_from_c(16), CursorIcon::Grab);
+        assert_eq!(cursor_icon_from_c(34), CursorIcon::RowResize);
+    }
+
+    #[test]
+    fn cursor_icon_from_c_out_of_range_falls_back_to_default() {
+        assert_eq!(cursor_icon_from_c(999), CursorIcon::Default);
     }
 }
 
