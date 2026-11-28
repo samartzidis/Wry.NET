@@ -1084,9 +1084,21 @@ impl WryWindow {
             });
         }
 
-        let webview = wvb
-            .build(&window)
-            .map_err(|e| e.to_string())?;
+        // Linux: build the webview inside the window's GTK layout box. wry's generic `build(&window)`
+        // only supports X11 (no Wayland) and does not follow window resizes there; `build_gtk` packs
+        // the webview into the box so it fills the window and resizes with it, on X11 and Wayland.
+        #[cfg(target_os = "linux")]
+        let webview = {
+            use tao::platform::unix::WindowExtUnix;
+            use wry::WebViewBuilderExtUnix;
+            let vbox = window
+                .default_vbox()
+                .ok_or_else(|| "the window has no default GTK box".to_string())?;
+            wvb.build_gtk(vbox)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let webview = wvb.build(&window);
+        let webview = webview.map_err(|e| e.to_string())?;
 
         // Apply zoom if not default
         if (payload.zoom - 1.0).abs() > f64::EPSILON {
@@ -3149,6 +3161,49 @@ pub extern "C" fn wry_window_get_hwnd(win: *mut WryWindow) -> *mut c_void {
     if let Some(ref w) = win.window {
         use tao::platform::windows::WindowExtWindows;
         return w.hwnd() as *mut c_void;
+    }
+    std::ptr::null_mut()
+}
+
+// ---------------------------------------------------------------------------
+// Linux native window handles (GTK)
+// ---------------------------------------------------------------------------
+// Borrowed GObject pointers: the window owns them, they are valid until the window is destroyed,
+// and the caller must not unref them. GTK is single-threaded: use them on the main thread only.
+
+/// Return the window's `GtkApplicationWindow*`. Linux only; returns null on other platforms.
+#[no_mangle]
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub extern "C" fn wry_window_get_gtk_window(win: *mut WryWindow) -> *mut c_void {
+    if win.is_null() {
+        return std::ptr::null_mut();
+    }
+    let win = unsafe { &*win };
+    #[cfg(target_os = "linux")]
+    if let Some(ref w) = win.window {
+        use gtk::glib::object::ObjectType;
+        use tao::platform::unix::WindowExtUnix;
+        return w.gtk_window().as_ptr() as *mut c_void;
+    }
+    std::ptr::null_mut()
+}
+
+/// Return the window's default vertical `GtkBox*`, the window's sole child, which holds the webview.
+/// Linux only; returns null on other platforms.
+#[no_mangle]
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub extern "C" fn wry_window_get_gtk_box(win: *mut WryWindow) -> *mut c_void {
+    if win.is_null() {
+        return std::ptr::null_mut();
+    }
+    let win = unsafe { &*win };
+    #[cfg(target_os = "linux")]
+    if let Some(ref w) = win.window {
+        use gtk::glib::object::ObjectType;
+        use tao::platform::unix::WindowExtUnix;
+        if let Some(vbox) = w.default_vbox() {
+            return vbox.as_ptr() as *mut c_void;
+        }
     }
     std::ptr::null_mut()
 }

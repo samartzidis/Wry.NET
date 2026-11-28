@@ -773,6 +773,33 @@ public sealed class WryWindow
     }
 
     /// <summary>
+    /// Gets the window's GTK window (<c>GtkApplicationWindow*</c>) on Linux. Returns <c>nint.Zero</c> on Windows and macOS.
+    /// </summary>
+    /// <remarks>
+    /// A borrowed pointer: the window owns it and it is valid until the window is destroyed; do not unref it.
+    /// GTK is single-threaded, so use it only on the main thread (<see cref="Dispatch"/> from others).
+    /// </remarks>
+    public nint GtkWindow
+    {
+        get => RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
+            ? NativeMethods.wry_window_get_gtk_window(_nativePtr)
+            : nint.Zero;
+    }
+
+    /// <summary>
+    /// Gets the window's vertical layout box (<c>GtkBox*</c>) on Linux: the window's only child, which holds the webview.
+    /// Native widgets such as a menu bar or toolbar can be packed into it alongside the webview.
+    /// Returns <c>nint.Zero</c> on Windows and macOS.
+    /// </summary>
+    /// <remarks>Same rules as <see cref="GtkWindow"/>: borrowed, valid until the window is destroyed, main thread only.</remarks>
+    public nint GtkBox
+    {
+        get => RuntimeInformation.IsOSPlatform(OSPlatform.Linux)
+            ? NativeMethods.wry_window_get_gtk_box(_nativePtr)
+            : nint.Zero;
+    }
+
+    /// <summary>
     /// Gets the raw WebView2 controller (<c>ICoreWebView2Controller</c>) COM pointer, for WebView2 features Wry.NET does
     /// not wrap. Use it through COM interop, for example with the raw interfaces in the Microsoft.Web.WebView2 package
     /// (<c>Microsoft.Web.WebView2.Core.Raw.ICoreWebView2Controller</c> via <see cref="Marshal.GetObjectForIUnknown"/>).

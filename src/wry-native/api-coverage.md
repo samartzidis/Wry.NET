@@ -106,7 +106,8 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **Not covered (macOS)** | `with_resize_increments`, `with_disallow_hidpi`, `with_has_shadow`, `with_traffic_light_inset`, `with_automatic_window_tabbing`, `with_tabbing_identifier` | ✗ | None exposed |
 | **Not covered (macOS)** | `ns_window`, `ns_view`, `simple_fullscreen`, `set_has_shadow`, `set_traffic_light_inset`, `set_is_document_edited`, tabbing, `set_badge_label` | ✗ | None exposed |
 | **Not covered (Unix)** | `with_transparent_draw`, `with_double_buffered`, `with_rgba_visual`, `with_app_paintable`, `with_cursor_moved_event`, `with_default_vbox` | ✗ | None exposed |
-| **Not covered (Unix)** | `gtk_window`, `default_vbox`, `set_badge_count` | ✗ | None exposed |
+| **Runtime (Unix)** | `gtk_window`, `default_vbox` | ✓ | `wry_window_get_gtk_window`, `wry_window_get_gtk_box`; C# `WryWindow.GtkWindow`, `WryWindow.GtkBox` (return nint.Zero off Linux). Borrowed GObject pointers, valid until the window is destroyed (do not unref); main thread only |
+| **Not covered (Unix)** | `set_badge_count` | ✗ | None exposed |
 
 ## WebView API (wry 0.54)
 
@@ -184,7 +185,7 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **Not covered (macOS)** | `print_with_options` | ✗ | Print with extra options not exposed |
 | **Not covered (macOS)** | `webview()` / `manager()` / `ns_window()` | ✗ | Native WKWebView handles not exposed |
 | **Not covered (macOS)** | `reparent` | ✗ | Not exposed |
-| **Not covered (Unix)** | `build_gtk` / `new_gtk` | ✗ | GTK widget building not exposed |
+| **Used internally (Unix)** | `build_gtk` | ✓ | On Linux every webview is built with `build_gtk` into the window's default GTK box, so it fills the window, follows resizes and works on both X11 and Wayland (the generic `build` is X11-only and does not auto-resize). `new_gtk` (a webview in a caller-supplied container) is not exposed |
 | **Not covered (Unix)** | `with_related_view` | ✗ | Related webview for `window.open` not exposed |
 | **Not covered (Unix)** | `with_extensions_path` | ✗ | Browser extensions not exposed |
 | **Not covered (Unix)** | `webview()` / `reparent` | ✗ | Native WebKit2GTK handles not exposed |

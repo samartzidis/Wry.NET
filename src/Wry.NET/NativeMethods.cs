@@ -473,6 +473,16 @@ internal static partial class NativeMethods
     internal static partial nint wry_window_get_hinstance(nint win);
 
     // -----------------------------------------------------------------------
+    // Linux native window handles (GTK)
+    // -----------------------------------------------------------------------
+
+    [LibraryImport(LibName)]
+    internal static partial nint wry_window_get_gtk_window(nint win);
+
+    [LibraryImport(LibName)]
+    internal static partial nint wry_window_get_gtk_box(nint win);
+
+    // -----------------------------------------------------------------------
     // WebView2 native handles (Windows only)
     // -----------------------------------------------------------------------
 
