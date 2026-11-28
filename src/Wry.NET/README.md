@@ -18,6 +18,10 @@ See the [root README](../../README.md) for setup, Quick Start, and samples.
 - **macOS:** WebKit (built-in)
 - **Linux:** WebKitGTK (`libgtk-3-dev`, `libwebkit2gtk-4.1-dev`)
 
+## Native handles (Windows)
+
+For Windows-only needs beyond what Wry.NET wraps, `WryWindow` exposes `Hwnd`, `HInstance` and the raw WebView2 COM pointers (`WebView2WebView`, `WebView2Controller`, `WebView2Environment`). With Microsoft's WebView2 SDK, `CoreWebView2.CreateFromComICoreWebView2(window.WebView2WebView)` gives the full `CoreWebView2` API. The pointers are borrowed (never `Release` them) and main-thread only; see the property docs for details.
+
 ## API coverage
 
 For the mapping from wry’s Rust API to the native C API wrapped here, see [wry-native api-coverage.md](../wry-native/api-coverage.md).

@@ -773,9 +773,18 @@ public sealed class WryWindow
     }
 
     /// <summary>
-    /// Gets the raw WebView2 controller (ICoreWebView2Controller) pointer for use with the WebView2 SDK.
-    /// Valid until the window is destroyed. Use with COM interop or Microsoft.Web.WebView2.
+    /// Gets the raw WebView2 controller (<c>ICoreWebView2Controller</c>) COM pointer, for WebView2 features Wry.NET does
+    /// not wrap. Use it through COM interop, for example with the raw interfaces in the Microsoft.Web.WebView2 package
+    /// (<c>Microsoft.Web.WebView2.Core.Raw.ICoreWebView2Controller</c> via <see cref="Marshal.GetObjectForIUnknown"/>).
     /// </summary>
+    /// <remarks>
+    /// <para><b>Borrowed pointer.</b> The window holds the reference: the pointer is valid until the window is destroyed,
+    /// and reading the property does not add a reference. Do not <c>Release</c> it. To keep it longer, <c>AddRef</c> it
+    /// (wrapping it in a runtime callable wrapper, as <see cref="Marshal.GetObjectForIUnknown"/> does, takes care of that).</para>
+    /// <para><b>Main thread only.</b> WebView2 objects work only on the thread that created them, the thread running
+    /// <see cref="WryApp.Run"/>. From any other thread, go through <see cref="Dispatch"/>.</para>
+    /// <para>Zero before the window is created and after it is destroyed.</para>
+    /// </remarks>
     /// <exception cref="PlatformNotSupportedException">Not supported on this platform; only Windows is supported.</exception>
     public nint WebView2Controller
     {
@@ -788,8 +797,14 @@ public sealed class WryWindow
     }
 
     /// <summary>
-    /// Gets the raw WebView2 environment (ICoreWebView2Environment) pointer for use with the WebView2 SDK.
+    /// Gets the raw WebView2 environment (<c>ICoreWebView2Environment</c>) COM pointer, for WebView2 features Wry.NET
+    /// does not wrap. Use it through COM interop, for example with
+    /// <c>Microsoft.Web.WebView2.Core.Raw.ICoreWebView2Environment</c> from the Microsoft.Web.WebView2 package.
     /// </summary>
+    /// <remarks>
+    /// Same rules as <see cref="WebView2Controller"/>: a borrowed pointer, valid until the window is destroyed (do not
+    /// <c>Release</c> it); use it only on the main thread (<see cref="Dispatch"/> from others); zero when the window is not live.
+    /// </remarks>
     /// <exception cref="PlatformNotSupportedException">Not supported on this platform; only Windows is supported.</exception>
     public nint WebView2Environment
     {
@@ -802,8 +817,16 @@ public sealed class WryWindow
     }
 
     /// <summary>
-    /// Gets the raw WebView2 webview (ICoreWebView2) pointer for use with the WebView2 SDK (e.g. CapturePreview for screenshots).
+    /// Gets the raw WebView2 webview (<c>ICoreWebView2</c>) COM pointer, for WebView2 features Wry.NET does not wrap
+    /// (settings, DevTools protocol, <c>CapturePreview</c> screenshots and more). The easiest way to use it is the
+    /// Microsoft.Web.WebView2 package: <c>CoreWebView2.CreateFromComICoreWebView2(window.WebView2WebView)</c> gives the
+    /// SDK's full managed <c>CoreWebView2</c> object for this webview.
     /// </summary>
+    /// <remarks>
+    /// Same rules as <see cref="WebView2Controller"/>: a borrowed pointer, valid until the window is destroyed (do not
+    /// <c>Release</c> it); use it, and any SDK object made from it, only on the main thread (<see cref="Dispatch"/> from
+    /// others); zero when the window is not live.
+    /// </remarks>
     /// <exception cref="PlatformNotSupportedException">Not supported on this platform; only Windows is supported.</exception>
     public nint WebView2WebView
     {

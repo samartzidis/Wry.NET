@@ -22,9 +22,13 @@
     <WryNativeDllPath>$(WryNativeRoot)target\$(WryNativeCargoProfile)\wry_native.dll</WryNativeDllPath>
   </PropertyGroup>
 
-  <!-- Run cargo build before the .NET build -->
-  <Target Name="WryNativeCargoBuild" 
-          BeforeTargets="Build"
+  <!--
+    Run cargo build before the .NET build. BeforeBuild, not Build: "BeforeTargets=Build" runs after the
+    build's own steps, including the one that copies the DLL to the output folder, so the app would always
+    get the DLL from the previous cargo build.
+  -->
+  <Target Name="WryNativeCargoBuild"
+          BeforeTargets="BeforeBuild"
           Condition="'$(WryNativeSkipCargoBuild)' != 'true' And Exists('$(WryNativeRoot)Cargo.toml')">
     <Message Importance="high" Text="Building native library ($(WryNativeCargoProfile))..." />
     <Exec Command="cargo build $(WryNativeCargoArgs)" 
