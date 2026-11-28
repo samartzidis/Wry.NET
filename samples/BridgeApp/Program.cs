@@ -1,0 +1,62 @@
+using System.Reflection;
+using Microsoft.Extensions.Logging;
+using Wry.NET.Bridge;
+using SampleApp.Services;
+using Wry.NET;
+
+namespace SampleApp
+{
+    class Program
+    {
+        [STAThread]
+        static void Main(string[] args)
+        {
+            // Resolve dev URL from CLI arg (--dev-url=...) or environment variable.
+            var devUrl = args.FirstOrDefault(a => a.StartsWith("--dev-url="))?.Split('=', 2)[1]
+                      ?? Environment.GetEnvironmentVariable("WRY_DEV_URL");
+
+            // Set up logging
+            using var loggerFactory = LoggerFactory.Create(builder =>
+            {
+                builder.AddConsole();
+                builder.SetMinimumLevel(LogLevel.Debug);
+            });
+
+            // Create the WryApp
+            using var app = new WryApp();
+
+            // Set up the bridge and register services. Disposing it (after app.Run() returns, since it is
+            // declared after `app`) cancels calls still in flight and disposes the registered services.
+            using var bridge = new WryBridge(app, loggerFactory.CreateLogger<WryBridge>());
+            bridge.RegisterService(new BackendService(bridge));
+            
+            // Prepare frontend (URL + protocol if embedded/disk) so we can pass at create time
+            var options = new WryWindowCreateOptions { 
+                Title = "Wry.NET Bridge React App",
+                Width = 1024,
+                Height = 800,
+                DefaultContextMenus = false,
+                Visible = false,
+            };
+            options.SetFrontend(devUrl: devUrl, assembly: Assembly.GetExecutingAssembly(), loggerFactory: loggerFactory);
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+            if (File.Exists(iconPath))
+                options.IconPath = iconPath;
+
+            // This adds the bridge to the window options, so it will be attached to the window when it is created.
+            options.AddBridge(bridge);
+
+            app.CreateWindow(options: options, onCreated: window =>
+            {
+                window.PageLoad += (_, e) =>
+                {
+                    if (e.Event == WryPageLoadEvent.Finished)
+                        window.Visible = true;
+                };
+            });
+
+            app.Run();
+        }
+
+    }
+}

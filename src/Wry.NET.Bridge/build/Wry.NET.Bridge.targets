@@ -1,0 +1,113 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <!--
+    Wry.NET.Bridge NuGet package build targets.
+    Auto-imported when a consumer adds <PackageReference Include="Wry.NET.Bridge" />.
+
+    This file:
+    1. Copies the TypeScript bridge runtime to the consumer's frontend project, and again
+       whenever the package's copy changes (so upgrading the package refreshes it).
+    2. Runs the binding generator against the consumer's compiled assembly.
+    3. Builds the frontend via npm (auto-detected when frontend\package.json exists).
+    4. Copies built frontend assets to the output directory.
+    5. Optionally embeds frontend assets as resources for single-file publishing.
+
+    Configurable properties (set in consumer's .csproj before this import):
+      $(WryBridgeOutputDir)       - Where to place runtime.ts and generated .ts (default: frontend\src\bindings)
+      $(WryBridgeSkipTypescriptRuntimeCopy) - Set to 'true' to skip runtime.ts copy
+      $(WryBridgeSkipBindingGeneration) - Set to 'true' to skip binding generation
+      $(WryBridgeGeneratorCommand) - The command that runs the generator, for developing this package
+                                    itself: the tool then runs from source instead of from the package.
+                                    (default: dotnet "<package>\tools\net10.0\Wry.NET.Bridge.Generator.dll")
+      $(WryBridgeSkipFrontendBuild) - Set to 'true' to skip npm install/build
+      $(WryBridgePackageManager)  - Package manager command          (default: npm)
+      $(WryBridgeFrontendProjectDir) - Frontend project directory    (default: frontend)
+      $(WryBridgeEmbedFrontend)   - Set to 'true' to embed frontend assets as resources
+      $(WryBridgeFrontendDir)     - Directory containing built frontend (default: wwwroot)
+  -->
+
+  <PropertyGroup>
+    <WryBridgeOutputDir Condition="'$(WryBridgeOutputDir)' == ''">frontend\src\bindings</WryBridgeOutputDir>
+    <WryBridgeFrontendDir Condition="'$(WryBridgeFrontendDir)' == ''">wwwroot</WryBridgeFrontendDir>
+    <WryBridgePackageManager Condition="'$(WryBridgePackageManager)' == ''">npm</WryBridgePackageManager>
+    <WryBridgeFrontendProjectDir Condition="'$(WryBridgeFrontendProjectDir)' == ''">frontend</WryBridgeFrontendProjectDir>
+    <_WryBridgePkgDir>$(MSBuildThisFileDirectory)..\</_WryBridgePkgDir>
+    <WryBridgeGeneratorCommand Condition="'$(WryBridgeGeneratorCommand)' == ''">dotnet &quot;$(_WryBridgePkgDir)tools\net10.0\Wry.NET.Bridge.Generator.dll&quot;</WryBridgeGeneratorCommand>
+  </PropertyGroup>
+
+  <!--
+    Copy runtime.ts to the bindings output dir. It is copied when missing and again whenever its
+    last-write time differs from the package's copy (a copy keeps the time, and any edit or a newer package
+    changes it), so upgrading the package refreshes it and the generated files always match it.
+  -->
+  <Target Name="WryBridgeCopyRuntime"
+          BeforeTargets="BeforeBuild"
+          Condition="'$(WryBridgeSkipTypescriptRuntimeCopy)' != 'true'">
+    <PropertyGroup>
+      <_WryBridgeRuntimeSrc>$([MSBuild]::NormalizePath('$(_WryBridgePkgDir)', 'content', 'bridge', 'runtime.ts'))</_WryBridgeRuntimeSrc>
+      <_WryBridgeRuntimeDst>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(WryBridgeOutputDir)', 'runtime.ts'))</_WryBridgeRuntimeDst>
+      <_WryBridgeRuntimeStale>true</_WryBridgeRuntimeStale>
+    </PropertyGroup>
+    <PropertyGroup Condition="Exists('$(_WryBridgeRuntimeDst)')">
+      <_WryBridgeRuntimeStale Condition="$([System.IO.File]::GetLastWriteTime('$(_WryBridgeRuntimeSrc)').Ticks) == $([System.IO.File]::GetLastWriteTime('$(_WryBridgeRuntimeDst)').Ticks)">false</_WryBridgeRuntimeStale>
+    </PropertyGroup>
+    <MakeDir Condition="'$(_WryBridgeRuntimeStale)' == 'true'" Directories="$(WryBridgeOutputDir)" />
+    <Copy Condition="'$(_WryBridgeRuntimeStale)' == 'true'"
+          SourceFiles="$(_WryBridgeRuntimeSrc)"
+          DestinationFiles="$(_WryBridgeRuntimeDst)"
+          OverwriteReadOnlyFiles="true" />
+    <Message Condition="'$(_WryBridgeRuntimeStale)' == 'true'" Importance="high" Text="[Wry.NET.Bridge] Updated bridge runtime at $(WryBridgeOutputDir)\runtime.ts" />
+  </Target>
+
+  <!-- Run the binding generator after build -->
+  <Target Name="WryBridgeGenerateBindings"
+          AfterTargets="Build"
+          Condition="'$(WryBridgeSkipBindingGeneration)' != 'true'">
+    <Exec Command="$(WryBridgeGeneratorCommand) &quot;$(TargetPath)&quot; &quot;$(WryBridgeOutputDir)&quot;" />
+    <Message Importance="high" Text="[Wry.NET.Bridge] Generated TypeScript bindings in $(WryBridgeOutputDir)" />
+  </Target>
+
+  <!--
+    Build the frontend project via npm (or configured package manager).
+    Auto-detected: only runs when frontend\package.json exists.
+    Skip by setting WryBridgeSkipFrontendBuild=true.
+    Override the package manager with WryBridgePackageManager (default: npm).
+  -->
+  <Target Name="WryBridgeBuildFrontend"
+          AfterTargets="WryBridgeGenerateBindings"
+          Condition="'$(WryBridgeSkipFrontendBuild)' != 'true' AND Exists('$(WryBridgeFrontendProjectDir)\package.json')">
+    <Exec Command="$(WryBridgePackageManager) install" WorkingDirectory="$(WryBridgeFrontendProjectDir)" />
+    <Exec Command="$(WryBridgePackageManager) run build" WorkingDirectory="$(WryBridgeFrontendProjectDir)" />
+    <Message Importance="high" Text="[Wry.NET.Bridge] Built frontend in $(WryBridgeFrontendProjectDir)/" />
+  </Target>
+
+  <!--
+    Copy built frontend assets to the build output directory.
+    Runs after the frontend build, skipped when embedding (assets go into the assembly instead).
+  -->
+  <Target Name="WryBridgeCopyFrontendOutput"
+          AfterTargets="WryBridgeBuildFrontend"
+          Condition="'$(WryBridgeEmbedFrontend)' != 'true' AND Exists('$(WryBridgeFrontendDir)')">
+    <ItemGroup>
+      <_WryBridgeFrontendFiles Include="$(WryBridgeFrontendDir)\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WryBridgeFrontendFiles)"
+          DestinationFolder="$(OutDir)$(WryBridgeFrontendDir)\%(RecursiveDir)"
+          SkipUnchangedFiles="true" />
+    <Message Importance="high" Text="[Wry.NET.Bridge] Copied frontend assets to $(OutDir)$(WryBridgeFrontendDir)/" />
+  </Target>
+
+  <!--
+    Embed frontend assets as .NET resources for single-file publishing.
+    Opt in by setting WryBridgeEmbedFrontend=true (e.g. via dotnet publish -p:...).
+    The frontend directory (default: wwwroot/) must already exist from a prior build.
+    Resources are given LogicalNames with a "frontend/" prefix so that
+    EmbeddedAssetServer can discover and serve them at runtime.
+  -->
+  <ItemGroup Condition="'$(WryBridgeEmbedFrontend)' == 'true'">
+    <EmbeddedResource Include="$(WryBridgeFrontendDir)\**">
+      <LogicalName>frontend/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+</Project>
