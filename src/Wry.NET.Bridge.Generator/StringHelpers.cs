@@ -11,6 +11,13 @@ static class StringHelpers
         return char.ToLowerInvariant(name[0]) + name[1..];
     }
 
+    /// <summary>The name of a generic type without its arity suffix: "Page`1" becomes "Page".</summary>
+    internal static string StripGenericArity(string name)
+    {
+        var tick = name.IndexOf('`');
+        return tick < 0 ? name : name[..tick];
+    }
+
     internal static string FormatEnumValue(object? value)
     {
         if (value is string s) return $"\"{s}\"";
@@ -39,6 +46,14 @@ static class StringHelpers
         }
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The wire name of a [BridgeFrontend] interface without an explicit name: the interface name
+    /// without a leading "I" that is followed by an uppercase letter ("IFrontend" becomes "Frontend").
+    /// Must match the rule in the Wry.NET.Bridge library.
+    /// </summary>
+    internal static string DefaultFrontendName(string interfaceName) =>
+        interfaceName.Length > 1 && interfaceName[0] == 'I' && char.IsUpper(interfaceName[1]) ? interfaceName[1..] : interfaceName;
 
     /// <summary>
     /// Deletes any .ts files in the output directory that were not generated

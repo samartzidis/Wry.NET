@@ -21,3 +21,9 @@ public class BridgeEventAttribute : Attribute
     public string Name { get; }
     public BridgeEventAttribute(string name) { Name = name; }
 }
+
+[AttributeUsage(AttributeTargets.Interface)]
+public class BridgeFrontendAttribute : Attribute
+{
+    public string? Name { get; set; }
+}

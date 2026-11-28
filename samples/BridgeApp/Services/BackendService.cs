@@ -25,6 +25,28 @@ public class ChildButtonPressedEvent
 }
 
 /// <summary>
+/// What the frontend reports about itself when .NET asks (see <see cref="IFrontend"/>).
+/// </summary>
+public class FrontendInfo
+{
+    public int ViewportWidth { get; set; }
+    public int ViewportHeight { get; set; }
+    public string UserAgent { get; set; } = "";
+}
+
+/// <summary>
+/// Calls .NET makes to the frontend: the reverse of a [BridgeService]. The frontend implements
+/// it with the generated <c>implementFrontend()</c>; .NET gets a typed proxy from
+/// <see cref="WryBridge.GetFrontend{T}"/>.
+/// </summary>
+[BridgeFrontend]
+public interface IFrontend
+{
+    /// <summary>Something only the frontend knows: its own viewport and user agent.</summary>
+    Task<FrontendInfo> GetInfo();
+}
+
+/// <summary>
 /// A model representing a person, used to demonstrate
 /// complex type serialization across the bridge.
 /// </summary>
@@ -73,7 +95,8 @@ public class BackendService
     /// </summary>
     public void NotifyParent(string message)
     {
-        _bridge.Emit("childButtonPressed", new ChildButtonPressedEvent
+        // Typed emit: the event name comes from [BridgeEvent("childButtonPressed")] on the payload class
+        _bridge.Emit(new ChildButtonPressedEvent
         {
             Message = message,
             Time = DateTime.UtcNow
@@ -192,13 +215,24 @@ public class BackendService
             await Task.Delay(500, cancellationToken);
 
             var percent = (int)((double)i / steps * 100);
-            _bridge.Emit("progress", new ProgressEvent
+            _bridge.Emit(new ProgressEvent
             {
                 Percent = percent,
                 Message = $"Step {i}/{steps} complete"
             });
         }
         return $"All {steps} steps completed!";
+    }
+
+    /// <summary>
+    /// Demonstrates a .NET → JS call: JS calls this, and .NET in turn asks the calling window's
+    /// frontend for information only it has, through the typed <see cref="IFrontend"/> proxy.
+    /// </summary>
+    public async Task<string> DescribeFrontend(CallContext ctx)
+    {
+        var window = ctx.Window ?? throw new InvalidOperationException("The calling window is unknown.");
+        var info = await _bridge.GetFrontend<IFrontend>(window, TimeSpan.FromSeconds(5)).GetInfo();
+        return $"Window {window.Id} reports a {info.ViewportWidth}x{info.ViewportHeight} viewport, user agent \"{info.UserAgent}\".";
     }
 
     /// <summary>

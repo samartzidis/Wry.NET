@@ -37,6 +37,8 @@ Its portability relies on .NET rather than in producing different native target 
 - **Cancellation** — cancel long-running .NET calls from JavaScript with `CancellationToken` auto-injection
 - **Call context** — declare `CallContext` to receive the calling window in service methods (multi-window, parenting)
 - **Events** — push typed events from .NET to JavaScript via `bridge.Emit()`
+- **.NET → JS calls** — await typed calls into the frontend through a `[BridgeFrontend]` interface
+- **Clean shutdown** — disposing the bridge cancels calls in flight and disposes your services
 - **Single-file publishing** — embed frontend assets into the executable and serve via custom URI scheme
 - **Cookie management** — get, set, and delete cookies via `WryWindow` (maps to `System.Net.Cookie`)
 - **Zero-config build** — MSBuild `.targets` auto-imported via NuGet; `dotnet build` does everything
@@ -119,7 +121,7 @@ class Program
     {
         using var app = new WryApp();
 
-        var bridge = new WryBridge(app);
+        using var bridge = new WryBridge(app);
         bridge.RegisterService(new GreetService());
 
         var devUrl = args.FirstOrDefault(a => a.StartsWith("--dev-url="))?.Split('=', 2)[1];
@@ -249,8 +251,9 @@ Set these MSBuild properties in your `.csproj`:
 | Property | Default | Description |
 |---|---|---|
 | `WryBridgeOutputDir` | `frontend\src\bindings` | Where `runtime.ts` and generated bindings go |
-| `WryBridgeSkipTypescriptRuntimeCopy` | `false` | Skip copying `runtime.ts` |
+| `WryBridgeSkipTypescriptRuntimeCopy` | `false` | Skip copying `runtime.ts` (otherwise it is copied again whenever the package's copy changes) |
 | `WryBridgeSkipBindingGeneration` | `false` | Skip binding generation |
+| `WryBridgeGeneratorCommand` | `dotnet "<package>\tools\net8.0\Wry.NET.Bridge.Generator.dll"` | Command that runs the generator; set it to run the generator from source |
 | `WryBridgeSkipFrontendBuild` | `false` | Skip `npm install` / `npm run build` |
 | `WryBridgePackageManager` | `npm` | Package manager command (`npm`, `pnpm`, `yarn`, etc.) |
 | `WryBridgeFrontendProjectDir` | `frontend` | Frontend project directory (must contain `package.json`) |

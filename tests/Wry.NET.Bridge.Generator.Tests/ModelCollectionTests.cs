@@ -268,6 +268,247 @@ public class ModelCollectionTests : IClassFixture<AssemblyHelper>
 
     #endregion
 
+    #region Converters
+
+    private static readonly string ConverterModelKey = typeof(ConverterModel).FullName!;
+
+    private PropertyDef ConverterProperty(string name) =>
+        Collect(typeof(ConverterModel))[ConverterModelKey].Properties!.First(p => p.Name == name);
+
+    [Theory]
+    [InlineData("Tone", "StringEnum")]
+    [InlineData("MaybeTone", "StringEnum")]
+    [InlineData("LevelAgain", "StringEnum")]
+    [InlineData("Sides", "StringEnum")]
+    [InlineData("Timeout", "Custom")]
+    [InlineData("Plain", "None")]
+    [InlineData("Level", "None")]   // the converter is on the enum type, not on the property
+    [InlineData("Price", "None")]   // ditto for a class with a converter
+    [InlineData("NotAnEnum", "None")] // JsonStringEnumConverter means nothing on an int
+    public void PropertyConverters_AreRead(string property, string expected)
+        => Assert.Equal(Enum.Parse<ConverterKind>(expected), ConverterProperty(property).Converter);
+
+    [Fact]
+    public void StringEnumType_IsCollectedWithItsNamesAsValues()
+    {
+        var models = Collect(typeof(ConverterModel));
+
+        var level = models[typeof(StringLevel).FullName!];
+        Assert.True(level.StringEnum);
+        Assert.False(level.IsFlags);
+        Assert.Equal(new object?[] { "Low", "High" }, level.EnumValues!.Select(v => v.Value));
+        Assert.True(models[typeof(StringGeneric).FullName!].StringEnum); // JsonStringEnumConverter<T>
+    }
+
+    [Fact]
+    public void PlainEnum_IsStillNumeric()
+    {
+        var shade = Collect(typeof(ConverterModel))[typeof(Shade).FullName!];
+
+        Assert.False(shade.StringEnum);
+        Assert.Equal(new object?[] { 0, 1 }, shade.EnumValues!.Select(v => v.Value));
+    }
+
+    [Fact]
+    public void FlagsStringEnum_IsMarkedAsFlags()
+    {
+        var perms = Collect(typeof(ConverterModel))[typeof(StringPerms).FullName!];
+
+        Assert.True(perms.StringEnum);
+        Assert.True(perms.IsFlags);
+    }
+
+    [Fact]
+    public void EnumUsedOnlyThroughAStringEnumProperty_IsNotCollected()
+    {
+        // ConverterModel.Sides is a PlainFlags with JsonStringEnumConverter and nothing else uses PlainFlags: the property is
+        // a plain string, so the enum would only be an unused (and misleading numeric) declaration
+        var models = Collect(typeof(ConverterModel));
+
+        Assert.DoesNotContain(typeof(PlainFlags).FullName!, models.Keys);
+        // Shade is also used without the converter (Plain), so it is collected
+        Assert.Contains(typeof(Shade).FullName!, models.Keys);
+    }
+
+    [Fact]
+    public void TypeWithACustomConverter_IsNotAModel_AndWarnsOnce()
+    {
+        using var _ = Diagnostics.Capture(out var warnings);
+
+        var models = Collect(typeof(ConverterModel));
+
+        Assert.DoesNotContain(typeof(Money).FullName!, models.Keys);
+        // Money is used by three properties, but is reported once
+        var money = Assert.Single(warnings, w => w.Contains("Type '") && w.Contains("Money"));
+        Assert.Contains($"warning {Diagnostics.CustomConverter}:", money);
+    }
+
+    [Fact]
+    public void CustomConverterOnAProperty_Warns()
+    {
+        using var _ = Diagnostics.Capture(out var warnings);
+
+        Collect(typeof(ConverterModel));
+
+        var timeout = Assert.Single(warnings, w => w.Contains("Property 'ConverterModel.Timeout'"));
+        Assert.Contains($"warning {Diagnostics.CustomConverter}:", timeout);
+    }
+
+    [Fact]
+    public void StringEnumConverters_DoNotWarn()
+    {
+        using var _ = Diagnostics.Capture(out var warnings);
+
+        Collect(typeof(ConverterModel));
+
+        Assert.DoesNotContain(warnings, w => w.Contains("Tone") || w.Contains("StringLevel") || w.Contains("Sides"));
+    }
+
+    #endregion
+
+    #region Numbers written as strings
+
+    private PropertyDef Property(Type model, string name) =>
+        Collect(model)[model.FullName!].Properties!.First(p => p.Name == name);
+
+    [Theory]
+    [InlineData("Id")]
+    [InlineData("Amount")]
+    [InlineData("Optional")]
+    [InlineData("Ids")]
+    [InlineData("Totals")]
+    public void DetectsWriteAsString_OnTheProperty(string name)
+        => Assert.True(Property(typeof(LargeNumberModel), name).NumbersAsString);
+
+    [Theory]
+    [InlineData("Plain")]
+    [InlineData("ReadsStrings")] // AllowReadingFromString alone does not change what is written
+    public void WriteAsStringIsOffWithoutItsFlag(string name)
+        => Assert.False(Property(typeof(LargeNumberModel), name).NumbersAsString);
+
+    [Fact]
+    public void TypeLevelAttribute_AppliesToItsProperties()
+    {
+        Assert.True(Property(typeof(AllStringsModel), "A").NumbersAsString);
+        Assert.True(Property(typeof(AllStringsModel), "B").NumbersAsString);
+    }
+
+    [Fact]
+    public void PropertyAttribute_OverridesTheTypeLevelOne()
+        => Assert.False(Property(typeof(AllStringsModel), "StillNumber").NumbersAsString);
+
+    [Fact]
+    public void ModelsWithoutTheAttribute_AreUnaffected()
+        => Assert.All(Collect(typeof(SimpleModel)).Values.SelectMany(m => m.Properties!), p => Assert.False(p.NumbersAsString));
+
+    #endregion
+
+    #region User-defined generics
+
+    private static readonly string PageKey = typeof(Page<>).FullName!;
+    private static readonly string PairKey = typeof(Pair<,>).FullName!;
+
+    private MethodDef GenericMethod(string name) =>
+        ServiceDiscovery.DiscoverServices(_helper.TestAssembly)
+            .First(s => s.Name == "GenericService").Methods.First(m => m.Name == name);
+
+    private Dictionary<string, TypeDef> CollectFromMethod(string name)
+    {
+        var method = GenericMethod(name);
+        var models = new Dictionary<string, TypeDef>();
+        ModelCollector.CollectModels(method.ReturnType, models, _helper.TestAssembly);
+        foreach (var p in method.Parameters)
+            ModelCollector.CollectModels(p.Type, models, _helper.TestAssembly);
+        return models;
+    }
+
+    [Fact]
+    public void CollectsGenericDefinition_WithItsParameters()
+    {
+        var models = CollectFromMethod("GetPage");
+
+        var page = models[PageKey];
+        Assert.Equal("Page", page.Name);
+        Assert.Equal(new[] { "T" }, page.GenericParameters);
+        Assert.Contains(page.Properties!, p => p.Name == "Items");
+        Assert.Contains(page.Properties!, p => p.Name == "Total");
+        // The argument is collected as a model of its own
+        Assert.Contains(models.Values, m => m.Name == "SimpleModel");
+    }
+
+    [Fact]
+    public void GenericDefinition_IsCollectedOnce_ForSeveralInstantiations()
+    {
+        // GetPair(Page<string>) uses Page<string>; GetPage returns Page<SimpleModel>
+        var models = CollectFromMethod("GetPage");
+        ModelCollector.CollectModels(GenericMethod("GetPair").Parameters[0].Type, models, _helper.TestAssembly);
+
+        Assert.Single(models.Values, m => m.Name == "Page");
+        Assert.DoesNotContain(models.Keys, k => k.Contains('['));
+    }
+
+    [Fact]
+    public void CollectsGenericDefinition_WithTwoParameters()
+    {
+        var models = CollectFromMethod("GetPair");
+
+        Assert.Equal(new[] { "TKey", "TValue" }, models[PairKey].GenericParameters);
+    }
+
+    [Fact]
+    public void GenericParameterProperties_KeepTheirNullability()
+    {
+        var page = CollectFromMethod("GetPage")[PageKey];
+
+        Assert.True(page.Properties!.First(p => p.Name == "Latest").IsNullableRef);
+        Assert.False(page.Properties!.First(p => p.Name == "Total").IsNullableRef);
+    }
+
+    [Fact]
+    public void CollectsGenericsUsedByGenerics()
+    {
+        var models = CollectFromMethod("GetEnvelope");
+
+        Assert.Equal(new[] { "T" }, models[typeof(Envelope<>).FullName!].GenericParameters);
+        Assert.True(models.ContainsKey(PageKey));
+        Assert.True(models.ContainsKey(PairKey));
+    }
+
+    [Fact]
+    public void GenericBaseClass_IsNamedWithItsArguments()
+    {
+        var models = CollectFromMethod("GetSimplePage");
+
+        var derived = models[typeof(SimpleModelPage).FullName!];
+        Assert.Equal("Page<SimpleModel>", derived.BaseTypeName);
+        // Only the property declared on the derived class, the rest comes from `extends`
+        Assert.Single(derived.Properties!);
+        Assert.Equal("Title", derived.Properties![0].Name);
+        Assert.True(models.ContainsKey(PageKey));
+        Assert.Contains(models.Values, m => m.Name == "SimpleModel");
+    }
+
+    [Fact]
+    public void BaseClassNamingItself_TerminatesAndIsNamed()
+    {
+        // class Node : Tree<Node>
+        var models = CollectFromMethod("GetNode");
+
+        Assert.Equal("Tree<Node>", models[typeof(Node).FullName!].BaseTypeName);
+        Assert.Equal(new[] { "T" }, models[typeof(Tree<>).FullName!].GenericParameters);
+    }
+
+    [Fact]
+    public void FrameworkGenerics_AreNotModels()
+    {
+        var models = Collect(typeof(ModelWithCollections));
+
+        // List<string>, Dictionary<string, int>: only the model itself
+        Assert.Single(models);
+    }
+
+    #endregion
+
     #region Deduplication
 
     [Fact]

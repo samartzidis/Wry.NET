@@ -197,6 +197,152 @@ public class CodeGenerationTests
     }
 
     [Fact]
+    public void GenerateModelsFile_StringEnum_HasTheMemberNamesAsValues()
+    {
+        var models = new Dictionary<string, TypeDef>
+        {
+            ["Ns.Level"] = new TypeDef("Level", "Ns.Level", TypeDefKind.Enum, null,
+                new List<EnumValueDef> { new("Low", "Low"), new("High", "High") }, StringEnum: true)
+        };
+
+        var result = CodeEmitter.GenerateModelsFile(models);
+
+        Assert.Contains("export enum Level {", result);
+        Assert.Contains("  Low = \"Low\",", result);
+        Assert.Contains("  High = \"High\",", result);
+    }
+
+    [Fact]
+    public void GenerateModelsFile_FlagsStringEnum_IsAStringAlias()
+    {
+        var models = new Dictionary<string, TypeDef>
+        {
+            ["Ns.Perms"] = new TypeDef("Perms", "Ns.Perms", TypeDefKind.Enum, null,
+                new List<EnumValueDef> { new("None", "None"), new("Read", "Read"), new("Write", "Write") }, StringEnum: true, IsFlags: true)
+        };
+
+        var result = CodeEmitter.GenerateModelsFile(models);
+
+        Assert.Contains("export type Perms = string;", result);
+        Assert.Contains("\"Read, Write\"", result); // the example in the comment skips None
+        Assert.DoesNotContain("export enum Perms", result);
+    }
+
+    [Fact]
+    public void GenerateModelsFile_PropertyConverters()
+    {
+        var models = new Dictionary<string, TypeDef>
+        {
+            ["Ns.Paint"] = new TypeDef("Paint", "Ns.Paint", TypeDefKind.Interface,
+                new List<PropertyDef>
+                {
+                    new("Tone", typeof(Shade), Converter: ConverterKind.StringEnum),
+                    new("MaybeTone", typeof(Shade?), Converter: ConverterKind.StringEnum),
+                    new("Timeout", typeof(TimeSpan), Converter: ConverterKind.Custom),
+                    new("Plain", typeof(Shade)),
+                }, null),
+            ["Ns.Shade"] = new TypeDef("Shade", "Ns.Shade", TypeDefKind.Enum, null,
+                new List<EnumValueDef> { new("Light", 0), new("Dark", 1) })
+        };
+
+        var result = CodeEmitter.GenerateModelsFile(models);
+
+        Assert.Contains("  tone: \"Light\" | \"Dark\";", result);
+        Assert.Contains("  maybeTone?: \"Light\" | \"Dark\";", result);
+        Assert.Contains("  timeout: unknown;", result);
+        Assert.Contains("  plain: Shade;", result);
+        Assert.Contains("  Light = 0,", result);
+    }
+
+    [Fact]
+    public void GenerateModelsFile_NumbersAsString()
+    {
+        var models = new Dictionary<string, TypeDef>
+        {
+            ["Ns.Account"] = new TypeDef("Account", "Ns.Account", TypeDefKind.Interface,
+                new List<PropertyDef>
+                {
+                    new("Id", typeof(long), NumbersAsString: true),
+                    new("Balance", typeof(decimal?), NumbersAsString: true),
+                    new("History", typeof(List<ulong>), NumbersAsString: true),
+                    new("Limit", typeof(long)),
+                }, null)
+        };
+
+        var result = CodeEmitter.GenerateModelsFile(models);
+
+        Assert.Contains("  id: string;", result);
+        Assert.Contains("  balance?: string;", result);
+        Assert.Contains("  history: string[];", result);
+        Assert.Contains("  limit: number;", result);
+    }
+
+    [Fact]
+    public void GenerateModelsFile_GenericInterface()
+    {
+        var pageKey = typeof(Page<>).FullName!;
+        var models = new Dictionary<string, TypeDef>
+        {
+            [pageKey] = new TypeDef("Page", pageKey, TypeDefKind.Interface,
+                new List<PropertyDef>
+                {
+                    new("Items", typeof(Page<>).GetProperty("Items")!.PropertyType),
+                    new("Total", typeof(int)),
+                    new("Latest", typeof(Page<>).GetProperty("Latest")!.PropertyType, IsNullableRef: true)
+                }, null, GenericParameters: new List<string> { "T" }),
+            ["Ns.SimpleModelPage"] = new TypeDef("SimpleModelPage", "Ns.SimpleModelPage", TypeDefKind.Interface,
+                new List<PropertyDef> { new("Title", typeof(string)) }, null, BaseTypeName: "Page<SimpleModel>")
+        };
+
+        var result = CodeEmitter.GenerateModelsFile(models);
+
+        Assert.Contains("export interface Page<T> {", result);
+        Assert.Contains("  items: T[];", result);
+        Assert.Contains("  total: number;", result);
+        Assert.Contains("  latest?: T;", result);
+        Assert.Contains("export interface SimpleModelPage extends Page<SimpleModel> {", result);
+    }
+
+    [Fact]
+    public void GenerateModelsFile_GenericWithTwoParameters()
+    {
+        var pairKey = typeof(Pair<,>).FullName!;
+        var models = new Dictionary<string, TypeDef>
+        {
+            [pairKey] = new TypeDef("Pair", pairKey, TypeDefKind.Interface,
+                new List<PropertyDef>
+                {
+                    new("Key", typeof(Pair<,>).GetProperty("Key")!.PropertyType),
+                    new("Value", typeof(Pair<,>).GetProperty("Value")!.PropertyType)
+                }, null, GenericParameters: new List<string> { "TKey", "TValue" })
+        };
+
+        var result = CodeEmitter.GenerateModelsFile(models);
+
+        Assert.Contains("export interface Pair<TKey, TValue> {", result);
+        Assert.Contains("  key: TKey;", result);
+        Assert.Contains("  value: TValue;", result);
+    }
+
+    [Fact]
+    public void GenerateServiceFile_ImportsGenericModelByDefinitionName()
+    {
+        var pageKey = typeof(Page<>).FullName!;
+        var models = new Dictionary<string, TypeDef>
+        {
+            [pageKey] = new TypeDef("Page", pageKey, TypeDefKind.Interface, new List<PropertyDef>(), null,
+                GenericParameters: new List<string> { "T" })
+        };
+        var service = MakeService("PageSvc", ("Get", typeof(Page<string>), new[] { ("page", typeof(Page<int>)) }));
+
+        var result = CodeEmitter.GenerateServiceFile(service, models);
+
+        Assert.Contains("import type { Page } from \"./models\";", result);
+        Assert.Contains("export function Get(page: Page<number>): Promise<Page<string>> {", result);
+        Assert.Contains("return call<Page<string>>(\"PageSvc.Get\", page);", result);
+    }
+
+    [Fact]
     public void GenerateModelsFile_UsesJsonPropertyName()
     {
         var models = new Dictionary<string, TypeDef>

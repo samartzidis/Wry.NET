@@ -30,15 +30,13 @@ static class CodeEmitter
 
         foreach (var method in service.Methods)
         {
-            var returnTs = TypeMapper.MapTypeToTS(method.ReturnType, models);
-            var isVoid = returnTs == "void" ||
-                         (TypeMapper.IsTaskType(method.ReturnType) && !method.ReturnType.IsGenericType);
+            var returnTs = ReturnTsType(method, models);
+            var isVoid = returnTs == "void";
 
             // Parameter list
-            var paramList = string.Join(", ",
-                method.Parameters.Select(p => $"{StringHelpers.ToCamelCase(p.Name)}: {TypeMapper.MapTypeToTS(p.Type, models)}"));
+            var paramList = ParameterList(method, models);
 
-            var tsReturn = isVoid ? "Promise<void>" : $"Promise<{returnTs}>";
+            var tsReturn = $"Promise<{returnTs}>";
 
             sb.AppendLine($"export function {method.Name}({paramList}): {tsReturn} {{");
 
@@ -62,6 +60,64 @@ static class CodeEmitter
         return sb.ToString();
     }
 
+    /// <summary>The TypeScript result type of a method: "void" for no result, and "| null" when C# declares it nullable.</summary>
+    private static string ReturnTsType(MethodDef method, Dictionary<string, TypeDef> models)
+    {
+        var returnTs = TypeMapper.MapTypeToTS(method.ReturnType, models);
+        var isVoid = returnTs == "void" ||
+                     (TypeMapper.IsTaskType(method.ReturnType) && !method.ReturnType.IsGenericType);
+        return isVoid ? "void" : WithNull(returnTs, method.ReturnIsNullable);
+    }
+
+    private static string ParameterList(MethodDef method, Dictionary<string, TypeDef> models) =>
+        string.Join(", ", method.Parameters.Select(p =>
+            $"{StringHelpers.ToCamelCase(p.Name)}: {WithNull(TypeMapper.MapTypeToTS(p.Type, models), p.IsNullable)}"));
+
+    private static string WithNull(string tsType, bool nullable) =>
+        nullable && !tsType.EndsWith(" | null", StringComparison.Ordinal) ? $"{tsType} | null" : tsType;
+
+    /// <summary>
+    /// Generates the TypeScript side of the [BridgeFrontend] interfaces: a typed interface for each,
+    /// and an <c>implement…</c> function that registers an implementation with the runtime so .NET can call it.
+    /// </summary>
+    internal static string GenerateFrontendsFile(List<FrontendDef> frontends, Dictionary<string, TypeDef> models)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(GeneratedHeader);
+        sb.AppendLine("import { registerFrontend } from \"./runtime\";");
+
+        var modelNames = GetReferencedModelNames(frontends.SelectMany(f => f.Methods), models);
+        if (modelNames.Count > 0)
+            sb.AppendLine($"import type {{ {string.Join(", ", modelNames)} }} from \"./models\";");
+
+        sb.AppendLine();
+
+        foreach (var frontend in frontends)
+        {
+            sb.AppendLine("/**");
+            sb.AppendLine($" * What .NET can ask this window to do (the C# `{frontend.InterfaceName}` interface).");
+            sb.AppendLine(" */");
+            sb.AppendLine($"export interface {frontend.InterfaceName} {{");
+            foreach (var method in frontend.Methods)
+                sb.AppendLine($"  {method.Name}({ParameterList(method, models)}): Promise<{ReturnTsType(method, models)}>;");
+            sb.AppendLine("}");
+            sb.AppendLine();
+
+            sb.AppendLine("/**");
+            sb.AppendLine($" * Registers this window's implementation of `{frontend.InterfaceName}`. Call it once at startup:");
+            sb.AppendLine(" * a request that reaches the window before that is not replayed. An error thrown by a method");
+            sb.AppendLine(" * is sent back to .NET as a `FrontendException`.");
+            sb.AppendLine(" * @returns A function that removes the implementation.");
+            sb.AppendLine(" */");
+            sb.AppendLine($"export function implement{StringHelpers.ToPascalCase(frontend.Name)}(implementation: {frontend.InterfaceName}): () => void {{");
+            sb.AppendLine($"  return registerFrontend(\"{frontend.Name}\", implementation);");
+            sb.AppendLine("}");
+            sb.AppendLine();
+        }
+
+        return sb.ToString();
+    }
+
     internal static string GenerateModelsFile(Dictionary<string, TypeDef> models)
     {
         var sb = new StringBuilder();
@@ -70,7 +126,13 @@ static class CodeEmitter
 
         foreach (var model in models.Values)
         {
-            if (model.Kind == TypeDefKind.Enum)
+            if (model.Kind == TypeDefKind.Enum && model.IsFlags)
+            {
+                // A [Flags] enum written by JsonStringEnumConverter: "Read, Write". No enum or union can say that.
+                sb.AppendLine($"// A [Flags] enum, written as its member names joined with \", \" (for example \"{FlagsExample(model)}\").");
+                sb.AppendLine($"export type {model.Name} = string;");
+            }
+            else if (model.Kind == TypeDefKind.Enum)
             {
                 sb.AppendLine($"export enum {model.Name} {{");
                 foreach (var val in model.EnumValues!)
@@ -82,10 +144,11 @@ static class CodeEmitter
             else
             {
                 var extendsClause = model.BaseTypeName != null ? $" extends {model.BaseTypeName}" : "";
-                sb.AppendLine($"export interface {model.Name}{extendsClause} {{");
+                var typeParameters = model.GenericParameters is { Count: > 0 } ? $"<{string.Join(", ", model.GenericParameters)}>" : "";
+                sb.AppendLine($"export interface {model.Name}{typeParameters}{extendsClause} {{");
                 foreach (var prop in model.Properties!)
                 {
-                    var tsType = TypeMapper.MapTypeToTS(prop.Type, models);
+                    var tsType = TypeMapper.MapTypeToTS(prop.Type, models, prop.NumbersAsString, prop.Converter);
 
                     // Use [JsonPropertyName] value if present, otherwise camelCase the C# name
                     var propName = prop.JsonName ?? StringHelpers.ToCamelCase(prop.Name);
@@ -115,6 +178,9 @@ static class CodeEmitter
         return sb.ToString();
     }
 
+    private static string FlagsExample(TypeDef model) =>
+        string.Join(", ", model.EnumValues!.Where(v => !Equals(v.Name, "None")).Select(v => v.Name).Take(2));
+
     internal static string GenerateEventsFile(List<EventDef> events, Dictionary<string, TypeDef> models)
     {
         var sb = new StringBuilder();
@@ -125,7 +191,7 @@ static class CodeEmitter
         var modelNames = new HashSet<string>();
         foreach (var evt in events)
         {
-            if (evt.PayloadType.FullName != null && models.TryGetValue(evt.PayloadType.FullName, out var m))
+            if (TryGetModel(evt.PayloadType, models, out var m))
                 modelNames.Add(m.Name);
         }
         if (modelNames.Count > 0)
@@ -173,7 +239,8 @@ static class CodeEmitter
         return sb.ToString();
     }
 
-    internal static string GenerateIndexFile(List<ServiceDef> services, List<EventDef> events, Dictionary<string, TypeDef> models)
+    internal static string GenerateIndexFile(
+        List<ServiceDef> services, List<EventDef> events, Dictionary<string, TypeDef> models, List<FrontendDef>? frontends = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(GeneratedHeader);
@@ -193,25 +260,46 @@ static class CodeEmitter
             sb.AppendLine("export * from \"./events\";");
         }
 
+        if (frontends is { Count: > 0 })
+        {
+            sb.AppendLine("export * from \"./frontends\";");
+        }
+
         return sb.ToString();
+    }
+
+    /// <summary>The model a type stands for: the type itself, or the definition of a generic instantiation.</summary>
+    private static bool TryGetModel(Type type, Dictionary<string, TypeDef> models, out TypeDef model)
+    {
+        var key = type.IsGenericType ? type.GetGenericTypeDefinition().FullName : type.FullName;
+        if (key != null && models.TryGetValue(key, out var found))
+        {
+            model = found;
+            return true;
+        }
+        model = null!;
+        return false;
     }
 
     internal static bool ReferencesModel(Type type, Dictionary<string, TypeDef> models)
     {
-        if (type.FullName != null && models.ContainsKey(type.FullName)) return true;
+        if (TryGetModel(type, models, out _)) return true;
         if (type.IsArray) return ReferencesModel(type.GetElementType()!, models);
         if (type.IsGenericType)
             return type.GetGenericArguments().Any(a => ReferencesModel(a, models));
         return false;
     }
 
-    internal static HashSet<string> GetReferencedModelNames(ServiceDef service, Dictionary<string, TypeDef> models)
+    internal static HashSet<string> GetReferencedModelNames(ServiceDef service, Dictionary<string, TypeDef> models) =>
+        GetReferencedModelNames(service.Methods, models);
+
+    internal static HashSet<string> GetReferencedModelNames(IEnumerable<MethodDef> methods, Dictionary<string, TypeDef> models)
     {
         var names = new HashSet<string>();
 
         void Collect(Type type)
         {
-            if (type.FullName != null && models.TryGetValue(type.FullName, out var m))
+            if (TryGetModel(type, models, out var m))
                 names.Add(m.Name);
             if (type.IsArray) Collect(type.GetElementType()!);
             if (type.IsGenericType)
@@ -219,7 +307,7 @@ static class CodeEmitter
                     Collect(a);
         }
 
-        foreach (var method in service.Methods)
+        foreach (var method in methods)
         {
             Collect(method.ReturnType);
             foreach (var p in method.Parameters)

@@ -181,4 +181,77 @@ public class DiscoveryTests : IClassFixture<AssemblyHelper>
     }
 
     #endregion
+
+    #region Methods that share a name
+
+    [Fact]
+    public void BuildService_RejectsOverloadsAndNamesThatDifferOnlyInCase()
+    {
+        var ex = Assert.Throws<BindingException>(
+            () => ServiceDiscovery.BuildService(_helper.LoadType(typeof(OverloadedFixture)), "Overloaded"));
+
+        Assert.Equal(Diagnostics.OverloadedMethod, ex.Code);
+        Assert.Contains("Service 'Overloaded' (OverloadedFixture)", ex.Message);
+        Assert.Contains("Foo (2 methods)", ex.Message);
+        Assert.Contains("Baz/baz (2 methods)", ex.Message);
+        Assert.Contains("[BridgeIgnore]", ex.Message);
+        // Neither a unique name nor a name whose other overload is [BridgeIgnore] is a problem
+        Assert.DoesNotContain("Single", ex.Message);
+        Assert.DoesNotContain("Hidden", ex.Message);
+    }
+
+    [Fact]
+    public void BuildService_AllowsAnOverloadHiddenWithBridgeIgnore()
+    {
+        var service = ServiceDiscovery.BuildService(_helper.LoadType(typeof(IgnoredOverloadFixture)), "Ignored");
+
+        Assert.Equal(new[] { "Hidden", "Other" }, service.Methods.Select(m => m.Name).OrderBy(n => n));
+        Assert.Empty(service.Methods.First(m => m.Name == "Hidden").Parameters);
+    }
+
+    [Fact]
+    public void BuildFrontend_RejectsOverloads_WithoutSuggestingBridgeIgnore()
+    {
+        var ex = Assert.Throws<BindingException>(
+            () => ServiceDiscovery.BuildFrontend(_helper.LoadType(typeof(IOverloadedFrontend)), "Overloaded"));
+
+        Assert.Equal(Diagnostics.OverloadedMethod, ex.Code);
+        Assert.Contains("Frontend interface 'IOverloadedFrontend'", ex.Message);
+        Assert.Contains("Ask (2 methods)", ex.Message);
+        // [BridgeIgnore] is for service methods; an interface method cannot be hidden with it
+        Assert.DoesNotContain("[BridgeIgnore]", ex.Message);
+    }
+
+    [Fact]
+    public void BuildFrontend_RejectsMethodsWithMoreThanOneCancellationToken()
+    {
+        var ex = Assert.Throws<BindingException>(
+            () => ServiceDiscovery.BuildFrontend(_helper.LoadType(typeof(ITwoTokensFrontend)), "TwoTokens"));
+
+        Assert.Equal(Diagnostics.SeveralCancellationTokens, ex.Code);
+        Assert.Contains("Frontend interface 'ITwoTokensFrontend'", ex.Message);
+        Assert.Contains(": Ask.", ex.Message);
+        Assert.DoesNotContain("Fine", ex.Message); // one token is fine
+        Assert.Contains("CreateLinkedTokenSource", ex.Message);
+    }
+
+    [Fact]
+    public void RequireUniqueNames_AcceptsUniqueNames()
+        => ServiceDiscovery.RequireUniqueNames("Service 'X'", Methods("A", "B", "C"), canIgnore: true);
+
+    [Fact]
+    public void RequireUniqueNames_ListsEveryShare()
+    {
+        var ex = Assert.Throws<BindingException>(
+            () => ServiceDiscovery.RequireUniqueNames("Service 'X'", Methods("A", "a", "B", "C", "C", "C"), canIgnore: true));
+
+        Assert.Contains("A/a (2 methods)", ex.Message);
+        Assert.Contains("C (3 methods)", ex.Message);
+        Assert.DoesNotContain("B (", ex.Message);
+    }
+
+    private static List<MethodDef> Methods(params string[] names) =>
+        names.Select(n => new MethodDef(n, new List<ParamDef>(), typeof(string), IsAsync: false)).ToList();
+
+    #endregion
 }

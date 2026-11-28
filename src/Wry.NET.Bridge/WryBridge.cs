@@ -1,7 +1,3 @@
-using System.Collections.Concurrent;
-using System.Reflection;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Wry.NET;
@@ -9,27 +5,18 @@ using Wry.NET;
 namespace Wry.NET.Bridge;
 
 /// <summary>
-/// Core bridge that connects wry's IPC message channel to
-/// reflection-based method dispatch on registered service instances.
+/// Connects wry's IPC message channel in each attached <see cref="WryWindow"/> to the bridge: typed calls from JS to
+/// registered .NET services, events and typed calls from .NET to JS, cancellation, and an orderly shutdown.
 /// </summary>
-public class WryBridge
+/// <remarks>
+/// Dispose the bridge after <c>app.Run()</c> returns (for example <c>using var bridge = new WryBridge(app)</c>) so that
+/// calls still in flight are cancelled and the registered services are disposed; see <see cref="ShutdownAsync"/>.
+/// </remarks>
+public class WryBridge : IDisposable, IAsyncDisposable
 {
-    private readonly Dictionary<string, RegisteredService> _services = new();
-    private readonly ILogger<WryBridge> _logger;
+    private readonly BridgeDispatcher _dispatcher;
+    private readonly ILogger _logger;
     private readonly List<WryWindow> _attachedWindows = [];
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
-    };
-
-    /// <summary>
-    /// Tracks in-flight calls so they can be cancelled from JS.
-    /// Key = callId, Value = CancellationTokenSource for that call.
-    /// </summary>
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _inFlightCalls = new();
 
     /// <summary>
     /// Creates a new WryBridge instance. No services are registered by default;
@@ -40,29 +27,24 @@ public class WryBridge
     public WryBridge(WryApp app, ILogger<WryBridge>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(app);
-        _logger = logger ?? NullLogger<WryBridge>.Instance;
+        _logger = logger ?? (ILogger)NullLogger.Instance;
+        _dispatcher = new BridgeDispatcher(new WindowSink(this), _logger);
     }
+
+    /// <summary>
+    /// How long <see cref="Dispose"/> and <see cref="DisposeAsync"/> wait for <see cref="ShutdownAsync"/> before giving up.
+    /// </summary>
+    public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Register a service instance. All public instance methods declared on T
     /// become callable from JS as "ServiceName.MethodName".
     /// </summary>
+    /// <exception cref="InvalidOperationException">Two exposed methods of <typeparamref name="T"/> share a name (overloads, or names
+    /// that differ only in case); calls are routed by name, so each needs its own. Rename them or mark all but one <see cref="BridgeIgnoreAttribute"/>.</exception>
     public WryBridge RegisterService<T>(T instance) where T : class
     {
-        var type = typeof(T);
-        var attr = type.GetCustomAttribute<BridgeServiceAttribute>();
-        var serviceName = attr?.Name ?? type.Name;
-
-        var methods = new Dictionary<string, MethodInfo>(StringComparer.OrdinalIgnoreCase);
-        foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
-        {
-            if (method.IsSpecialName) continue; // skip property accessors, event accessors
-            if (method.GetCustomAttribute<BridgeIgnoreAttribute>() != null) continue;
-            methods[method.Name] = method;
-        }
-
-        _services[serviceName] = new RegisteredService(instance, methods);
-        _logger.LogInformation("Registered service '{ServiceName}' with {MethodCount} method(s)", serviceName, methods.Count);
+        _dispatcher.RegisterService(instance);
         return this;
     }
 
@@ -85,10 +67,10 @@ public class WryBridge
     internal static string GetBridgeInitScript() => BridgeInitScript;
 
     /// <summary>
-    /// Attach this bridge to a WryWindow. Registers the IPC message handler
-    /// and event subscriptions. Call <see cref="WryWindowExtensions.AddBridge"/> on the window's create options first.
+    /// Attach this bridge to a WryWindow. Registers the IPC message handler.
+    /// Call <see cref="WryWindowExtensions.AddBridge"/> on the window's create options first.
     /// Responses are routed back to the window that sent the request, and
-    /// <see cref="Emit"/> broadcasts to all attached windows.
+    /// <see cref="Emit(string, object?)"/> broadcasts to all attached windows.
     /// </summary>
     public void Attach(WryWindow window)
     {
@@ -101,14 +83,7 @@ public class WryBridge
 
         window.IpcMessageReceived += (sender, e) => HandleMessage(sender, e.Message);
         window.WindowDestroyed += OnAttachedWindowDestroyed;
-        WindowAttached?.Invoke(window);
     }
-
-    /// <summary>
-    /// Raised when a window is attached to the bridge. Services that need per-window
-    /// event subscriptions (e.g. focus, resize) should subscribe to this before <c>app.Run()</c>.
-    /// </summary>
-    internal event Action<WryWindow>? WindowAttached;
 
     private void OnAttachedWindowDestroyed(object? sender, EventArgs _)
     {
@@ -119,266 +94,130 @@ public class WryBridge
             {
                 _attachedWindows.Remove(w);
             }
+
+            // Nobody is left to receive the results of its calls, or to answer the calls made to it
+            _dispatcher.CancelCallsFrom(w);
+            _dispatcher.AbandonFrontendCalls(w, $"window {w.Id} was closed.");
         }
     }
 
     /// <summary>
-    /// Message handler. Handles both call requests and cancel requests.
-    /// Responses are sent back to the window that sent the message.
+    /// Handles one IPC message from a window: a call or a cancel request. The response is sent back to the
+    /// window that sent the message. Returns at once; the call completes in the background.
     /// </summary>
-    public async void HandleMessage(object? sender, string rawMessage)
+    public void HandleMessage(object? sender, string rawMessage) =>
+        _ = HandleMessageAsync(sender as WryWindow, rawMessage);
+
+    private async Task HandleMessageAsync(WryWindow? sourceWindow, string rawMessage)
     {
-        var sourceWindow = sender as WryWindow;
-
-        // Try to detect cancel messages first (they have a "cancel" field)
-        if (TryHandleCancelMessage(rawMessage))
-            return;
-
-        BridgeRequest? request = null;
         try
         {
-            request = JsonSerializer.Deserialize<BridgeRequest>(rawMessage, JsonOptions);
-            if (request == null || string.IsNullOrEmpty(request.CallId))
-                return;
-
-            // Parse "ServiceName.MethodName"
-            var dotIndex = request.Method.IndexOf('.');
-            if (dotIndex < 0)
-                throw new ArgumentException($"Invalid method format: '{request.Method}'. Expected 'ServiceName.MethodName'.");
-
-            var serviceName = request.Method[..dotIndex];
-            var methodName = request.Method[(dotIndex + 1)..];
-
-            if (!_services.TryGetValue(serviceName, out var service))
-                throw new InvalidOperationException($"Service '{serviceName}' not found. Registered services: {string.Join(", ", _services.Keys)}");
-
-            if (!service.Methods.TryGetValue(methodName, out var method))
-                throw new InvalidOperationException($"Method '{methodName}' not found on service '{serviceName}'.");
-
-            // Track in-flight call with a CancellationTokenSource
-            var cts = new CancellationTokenSource();
-            _inFlightCalls.TryAdd(request.CallId, cts);
-
-            try
-            {
-                // Build arguments from JSON, injecting CallContext and CancellationToken when declared
-                var parameters = method.GetParameters();
-                var args = new object?[parameters.Length];
-                int jsonArgIndex = 0;
-                var callContext = new CallContext(sourceWindow);
-
-                for (int i = 0; i < parameters.Length; i++)
-                {
-                    var paramType = parameters[i].ParameterType;
-                    // Inject call context when parameter is CallContext (Wails-style "inject when declared")
-                    if (paramType == typeof(CallContext))
-                    {
-                        args[i] = callContext;
-                    }
-                    // Auto-inject CancellationToken — not supplied from JS
-                    else if (paramType == typeof(CancellationToken))
-                    {
-                        args[i] = cts.Token;
-                    }
-                    else if (request.Args != null && jsonArgIndex < request.Args.Length)
-                    {
-                        args[i] = request.Args[jsonArgIndex].Deserialize(parameters[i].ParameterType, JsonOptions);
-                        jsonArgIndex++;
-                    }
-                    else if (parameters[i].HasDefaultValue)
-                    {
-                        args[i] = parameters[i].DefaultValue;
-                    }
-                    else
-                    {
-                        throw new ArgumentException(
-                            $"Missing required argument '{parameters[i].Name}' (index {i}) for method '{request.Method}'.");
-                    }
-                }
-
-                // Invoke the method and await the result
-                var rawResult = method.Invoke(service.Instance, args);
-                var result = await UnwrapAsyncResult(rawResult);
-
-                SendResponse(sourceWindow, new BridgeResponse
-                {
-                    CallId = request.CallId,
-                    Result = result
-                });
-            }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested)
-            {
-                // Call was cancelled by the JS side — send a specific error
-                _logger.LogDebug("Call '{Method}' ({CallId}) was cancelled", request.Method, request.CallId);
-                SendResponse(sourceWindow, new BridgeResponse
-                {
-                    CallId = request.CallId,
-                    Error = new BridgeError
-                    {
-                        Message = $"Call '{request.Method}' was cancelled.",
-                        Type = "OperationCanceledException"
-                    }
-                });
-            }
-            finally
-            {
-                _inFlightCalls.TryRemove(request.CallId, out _);
-                cts.Dispose();
-            }
+            var response = await _dispatcher.HandleMessageAsync(rawMessage, sourceWindow).ConfigureAwait(false);
+            if (response != null)
+                SendToJs(sourceWindow, response);
         }
         catch (Exception ex)
         {
-            // Unwrap TargetInvocationException to get the real exception
-            var error = (ex is TargetInvocationException { InnerException: { } inner })
-                ? inner
-                : ex;
-
-            // If the real exception is cancellation, handle it gracefully
-            if (error is OperationCanceledException)
-            {
-                _logger.LogDebug("Call '{Method}' ({CallId}) was cancelled", request?.Method, request?.CallId);
-                SendResponse(sourceWindow, new BridgeResponse
-                {
-                    CallId = request?.CallId ?? "",
-                    Error = new BridgeError
-                    {
-                        Message = $"Call '{request?.Method}' was cancelled.",
-                        Type = "OperationCanceledException"
-                    }
-                });
-                return;
-            }
-
-            _logger.LogError(error, "Error handling '{Method}'", request?.Method);
-
-            SendResponse(sourceWindow, new BridgeResponse
-            {
-                CallId = request?.CallId ?? "",
-                Error = new BridgeError
-                {
-                    Message = error.Message,
-                    Type = error.GetType().Name
-                }
-            });
+            // The dispatcher answers every failure itself; this only guards the fire-and-forget task
+            _logger.LogError(ex, "Unexpected error handling a bridge message");
         }
     }
 
-    /// <summary>
-    /// Try to parse the incoming message as a cancel request.
-    /// Cancel messages have the form: { "cancel": "callId" }
-    /// </summary>
-    private bool TryHandleCancelMessage(string rawMessage)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(rawMessage);
-            if (doc.RootElement.TryGetProperty("cancel", out var cancelProp))
-            {
-                var callId = cancelProp.GetString();
-                if (!string.IsNullOrEmpty(callId) && _inFlightCalls.TryGetValue(callId, out var cts))
-                {
-                    _logger.LogDebug("Received cancel request for callId '{CallId}'", callId);
-                    try
-                    {
-                        cts.Cancel();
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        // CTS was already disposed — call already completed
-                    }
-                }
-                return true; // It was a cancel message (even if the callId wasn't found)
-            }
-        }
-        catch (JsonException)
-        {
-            // Not valid JSON — fall through to normal handling
-        }
-        return false;
-    }
+    // The by-name overloads are separate methods, not one with an optional `data` parameter: with a default
+    // argument, Emit("name") would bind to the generic Emit<string> overload and the name would become a payload.
 
     /// <summary>
-    /// Awaits Task, Task&lt;T&gt;, ValueTask, and ValueTask&lt;T&gt; return values
-    /// and extracts the result. Synchronous return values pass through unchanged.
-    /// </summary>
-    private static async Task<object?> UnwrapAsyncResult(object? rawResult)
-    {
-        if (rawResult == null)
-            return null;
-
-        var resultType = rawResult.GetType();
-
-        // Task (no result)
-        if (rawResult is Task { } task)
-        {
-            await task;
-            // Check if it's Task<T> (has a result)
-            if (resultType.IsGenericType)
-                return resultType.GetProperty("Result")!.GetValue(task);
-            return null;
-        }
-
-        // ValueTask (no result)
-        if (rawResult is ValueTask valueTask)
-        {
-            await valueTask;
-            return null;
-        }
-
-        // ValueTask<T> -- must be handled via reflection since ValueTask<T> is a struct
-        // and doesn't share a base type. Check if it implements GetAwaiter().
-        if (resultType.IsGenericType &&
-            resultType.FullName?.StartsWith("System.Threading.Tasks.ValueTask`1") == true)
-        {
-            // Convert ValueTask<T> to Task<T> via AsTask() then await
-            var asTaskMethod = resultType.GetMethod("AsTask")!;
-            var taskObj = (Task)asTaskMethod.Invoke(rawResult, null)!;
-            await taskObj;
-            return taskObj.GetType().GetProperty("Result")!.GetValue(taskObj);
-        }
-
-        // Synchronous result -- return as-is
-        return rawResult;
-    }
-
-    /// <summary>
-    /// Emit an event to the JS frontend in all attached windows. Fire-and-forget.
-    /// Can be called from any thread — automatically dispatches to the UI thread.
+    /// Emit an event with no payload, by name, to the JS frontend in all attached windows. Fire-and-forget;
+    /// safe to call from any thread. Prefer the typed <see cref="Emit{TEvent}"/>.
     /// </summary>
     /// <param name="eventName">The event name (matches the JS <c>events.on(name, cb)</c> subscription).</param>
-    /// <param name="data">Optional payload. Will be serialized to JSON with camelCase naming.</param>
-    public void Emit(string eventName, object? data = null)
+    public void Emit(string eventName) => _dispatcher.Emit(eventName);
+
+    /// <summary>
+    /// Emit an event by name, with a payload, to the JS frontend in all attached windows. Fire-and-forget;
+    /// safe to call from any thread. Prefer the typed <see cref="Emit{TEvent}"/>.
+    /// </summary>
+    /// <param name="eventName">The event name (matches the JS <c>events.on(name, cb)</c> subscription).</param>
+    /// <param name="data">Payload, serialized to JSON with camelCase naming.</param>
+    public void Emit(string eventName, object? data) => _dispatcher.Emit(eventName, data);
+
+    /// <summary>
+    /// Emit a typed event to all attached windows. The event name comes from the <see cref="BridgeEventAttribute"/>
+    /// on <typeparamref name="TEvent"/>, so the name is written once, on the payload class, and the generated
+    /// TypeScript <c>on…</c> helper is the same event.
+    /// </summary>
+    /// <exception cref="InvalidOperationException"><typeparamref name="TEvent"/> is not marked <see cref="BridgeEventAttribute"/>.</exception>
+    public void Emit<TEvent>(TEvent payload) where TEvent : class => _dispatcher.Emit(payload);
+
+    /// <summary>
+    /// Emit an event with no payload, by name, only to the specified window. Use for window-scoped events
+    /// (e.g. focus, resize, close requested) so only that window receives them. A null window is a no-op.
+    /// </summary>
+    public void EmitToWindow(WryWindow? window, string eventName)
     {
-        var msg = new BridgeEventMessage { Event = eventName, Data = data };
-        var json = JsonSerializer.Serialize(msg, JsonOptions);
-        lock (_attachedWindows)
-        {
-            foreach (var w in _attachedWindows)
-                SendToJs(w, json);
-        }
+        if (window is not null) _dispatcher.EmitTo(window, eventName);
     }
 
     /// <summary>
-    /// Emit an event only to the specified window's JS frontend. Use for window-scoped events
-    /// (e.g. focus, resize, close requested) so only that window receives them.
+    /// Emit an event by name, with a payload, only to the specified window. A null window is a no-op.
+    /// Prefer the typed <see cref="EmitToWindow{TEvent}"/>.
     /// </summary>
-    /// <param name="window">The window to send to; null is a no-op.</param>
-    /// <param name="eventName">The event name.</param>
-    /// <param name="data">Optional payload.</param>
-    public void EmitToWindow(WryWindow? window, string eventName, object? data = null)
+    public void EmitToWindow(WryWindow? window, string eventName, object? data)
     {
-        if (window is null) return;
-        var msg = new BridgeEventMessage { Event = eventName, Data = data };
-        var json = JsonSerializer.Serialize(msg, JsonOptions);
-        SendToJs(window, json);
+        if (window is not null) _dispatcher.EmitTo(window, eventName, data);
     }
 
     /// <summary>
-    /// Sends a JSON response to the window that sent the request.
+    /// Emit a typed event only to the specified window (see <see cref="Emit{TEvent}"/>). A null window is a no-op.
     /// </summary>
-    private void SendResponse(WryWindow? targetWindow, BridgeResponse response)
+    public void EmitToWindow<TEvent>(WryWindow? window, TEvent payload) where TEvent : class
     {
-        SendToJs(targetWindow, JsonSerializer.Serialize(response, JsonOptions));
+        if (window is not null) _dispatcher.EmitTo(window, payload);
+    }
+
+    /// <summary>
+    /// Returns a typed proxy for <typeparamref name="T"/>, a public interface marked <see cref="BridgeFrontendAttribute"/>,
+    /// whose methods run in <paramref name="window"/>'s frontend. The frontend registers its implementation with the
+    /// generated <c>implement…</c> function; awaiting a proxy method gives what that implementation returned.
+    /// </summary>
+    /// <remarks>
+    /// A failure in the frontend throws <see cref="FrontendException"/>. If the frontend does not answer within
+    /// <paramref name="timeout"/> (two minutes by default) a <see cref="TimeoutException"/> is thrown; pass
+    /// <see cref="Timeout.InfiniteTimeSpan"/> to wait forever. A <see cref="CancellationToken"/> parameter on an
+    /// interface method cancels the wait and is not sent. A call to a window that has closed, or that closes before
+    /// answering, throws <see cref="InvalidOperationException"/>. The frontend must have registered its implementation
+    /// before the call: a request that arrives earlier is not replayed.
+    /// </remarks>
+    public T GetFrontend<T>(WryWindow window, TimeSpan? timeout = null) where T : class =>
+        _dispatcher.GetFrontend<T>(window, timeout);
+
+    /// <summary>
+    /// Stops the bridge for the end of the app: new calls are rejected (error type <c>HostStopped</c>), calls in flight
+    /// are cancelled through their <see cref="CancellationToken"/> and given a moment to finish, pending frontend calls
+    /// are abandoned, and then the registered services are disposed in the reverse of the order they were registered
+    /// (<see cref="IAsyncDisposable"/> when a service has it, otherwise <see cref="IDisposable"/>). A service that throws
+    /// while being disposed is logged and does not stop the others. Calling it again returns the first call's task.
+    /// </summary>
+    /// <param name="cancellationToken">Ends the wait. If it fires before shutdown is done, the task is cancelled and the services not yet disposed stay as they are.</param>
+    public Task ShutdownAsync(CancellationToken cancellationToken = default) => _dispatcher.ShutdownAsync(cancellationToken);
+
+    /// <summary>
+    /// Runs <see cref="ShutdownAsync"/> and waits at most <see cref="ShutdownTimeout"/> (plus a short grace), even when a
+    /// service's <c>Dispose</c> blocks: shutdown runs on the thread pool, so a stuck disposal is logged and left behind
+    /// instead of hanging the app's exit.
+    /// </summary>
+    public void Dispose()
+    {
+        // The wait is on the thread pool and no SynchronizationContext is installed on the main thread, so blocking here cannot deadlock
+        _dispatcher.ShutdownWithinAsync(ShutdownTimeout).GetAwaiter().GetResult();
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>The asynchronous form of <see cref="Dispose"/>, with the same bounded wait.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        await _dispatcher.ShutdownWithinAsync(ShutdownTimeout).ConfigureAwait(false);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>
@@ -386,9 +225,10 @@ public class WryBridge
     /// Defers the actual eval to the next event-loop iteration to avoid re-entrancy
     /// when called from native callbacks.
     /// </summary>
-    private void SendToJs(WryWindow? window, string json)
+    /// <returns>false if the window is null or no longer live.</returns>
+    private bool SendToJs(WryWindow? window, string json)
     {
-        if (window is not { } win || !win.IsLive) return;
+        if (window is not { } win || !win.IsLive) return false;
 
         var escaped = json.Replace("\\", "\\\\").Replace("'", "\\'").Replace("\n", "\\n").Replace("\r", "\\r");
 
@@ -404,37 +244,23 @@ public class WryBridge
                 _logger.LogError(ex, "Failed to send message via EvalJs");
             }
         });
+        return true;
     }
 
-    private sealed record RegisteredService(object Instance, Dictionary<string, MethodInfo> Methods);
+    /// <summary>Delivers the dispatcher's events: to one window, or to every attached window for a broadcast.</summary>
+    private sealed class WindowSink(WryBridge bridge) : IEventSink
+    {
+        public bool Send(object? target, string eventJson)
+        {
+            if (target is not null)
+                return bridge.SendToJs(target as WryWindow, eventJson);
+
+            lock (bridge._attachedWindows)
+            {
+                foreach (var w in bridge._attachedWindows)
+                    bridge.SendToJs(w, eventJson);
+            }
+            return true;
+        }
+    }
 }
-
-#region Wire protocol types
-
-internal class BridgeRequest
-{
-    public string CallId { get; set; } = "";
-    public string Method { get; set; } = "";
-    public JsonElement[]? Args { get; set; }
-}
-
-internal class BridgeResponse
-{
-    public string CallId { get; set; } = "";
-    public object? Result { get; set; }
-    public BridgeError? Error { get; set; }
-}
-
-internal class BridgeError
-{
-    public string Message { get; set; } = "";
-    public string Type { get; set; } = "";
-}
-
-internal class BridgeEventMessage
-{
-    public string Event { get; set; } = "";
-    public object? Data { get; set; }
-}
-
-#endregion

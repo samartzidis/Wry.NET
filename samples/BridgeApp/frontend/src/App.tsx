@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import { BackendService, onProgress, onChildButtonPressed } from "./bindings";
+import { BackendService, onProgress, onChildButtonPressed, implementFrontend } from "./bindings";
 import type { Person, Employee, ProgressEvent } from "./bindings";
 import {
   callWithOptions,
@@ -25,6 +25,7 @@ function App() {
   const [progressResult, setProgressResult] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [childMessage, setChildMessage] = useState<string>("");
+  const [frontendCallResult, setFrontendCallResult] = useState<string>("");
 
   // Ref to hold the cancellable promise for the cancellation test
   const cancelRef = useRef<CancellablePromise<string> | null>(null);
@@ -36,6 +37,17 @@ function App() {
       setProgressMsg(data.message);
     });
     return unsub;
+  }, []);
+
+  // Implement the C# [BridgeFrontend] IFrontend interface so .NET can call into this window
+  useEffect(() => {
+    return implementFrontend({
+      GetInfo: async () => ({
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        userAgent: navigator.userAgent,
+      }),
+    });
   }, []);
 
   // Subscribe to child window button presses (cross-window communication demo)
@@ -189,6 +201,17 @@ function App() {
     }
   }, []);
 
+  const handleFrontendCall = useCallback(async () => {
+    try {
+      setError("");
+      setFrontendCallResult("Asking .NET, which asks this window back...");
+      const result = await BackendService.DescribeFrontend();
+      setFrontendCallResult(result);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
   const handleProgress = useCallback(async () => {
     try {
       setError("");
@@ -261,6 +284,9 @@ function App() {
         <button className="test-btn" onClick={handleProgress}>
           Events (progress)
         </button>
+        <button className="test-btn" onClick={handleFrontendCall}>
+          .NET → JS call
+        </button>
       </div>
 
       <div className="results">
@@ -328,6 +354,11 @@ function App() {
         {cancelResult && (
           <div className="result-item">
             <strong>Cancel:</strong> {cancelResult}
+          </div>
+        )}
+        {frontendCallResult && (
+          <div className="result-item">
+            <strong>.NET → JS call:</strong> {frontendCallResult}
           </div>
         )}
         {(progressMsg || progressResult) && (

@@ -4,11 +4,16 @@
  * Provides typed RPC-style communication between the React frontend
  * and .NET backend services via wry's IPC message channel.
  *
+ * This file is copied here by the Wry.NET.Bridge build and replaced whenever the package's
+ * copy changes, so do not edit it.
+ *
  * Protocol:
  *   JS -> .NET (call):   { callId, method, args }
  *   JS -> .NET (cancel): { cancel: callId }
  *   .NET -> JS (reply):  { callId, result } or { callId, error: { message, type } }
  *   .NET -> JS (event):  { event: "name", data: ... }
+ *   .NET -> JS (call):   the reserved event "$frontend" { id, service, method, args },
+ *                        answered by the call "$frontend.Reply" (see registerFrontend)
  */
 
 interface BridgeRequest {
@@ -273,7 +278,7 @@ function ensureInitialized(): void {
  * Rejects the pending promise with a BridgeCancelledError and sends
  * a cancel message to .NET to trigger CancellationToken cancellation.
  *
- * @param callId - The call ID returned by callWithId or available on CancellablePromise.callId
+ * @param callId - The call ID available on CancellablePromise.callId
  * @returns true if the call was found and cancelled, false if it was already completed/cancelled
  */
 export function cancelCall(callId: string): boolean {
@@ -322,9 +327,21 @@ export function callWithOptions<T>(
   method: string,
   ...args: unknown[]
 ): Promise<T> {
+  return runCall<T>(generateCallId(), options, method, args);
+}
+
+/**
+ * Sends a call and registers it as pending until its response, its timeout
+ * (which also sends a cancel to .NET) or cancelCall settles it.
+ */
+function runCall<T>(
+  callId: string,
+  options: CallOptions,
+  method: string,
+  args: unknown[]
+): Promise<T> {
   ensureInitialized();
 
-  const callId = generateCallId();
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
 
   return new Promise<T>((resolve, reject) => {
@@ -368,33 +385,8 @@ export class CancellablePromise<T> implements PromiseLike<T> {
   private readonly _promise: Promise<T>;
 
   constructor(options: CallOptions, method: string, ...args: unknown[]) {
-    ensureInitialized();
-
     this.callId = generateCallId();
-    const callId = this.callId;
-    const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
-
-    this._promise = new Promise<T>((resolve, reject) => {
-      const entry: PendingCall = {
-        resolve: resolve as (value: unknown) => void,
-        reject,
-        method,
-      };
-
-      if (timeoutMs > 0) {
-        entry.timer = setTimeout(() => {
-          if (pending.delete(callId)) {
-            reject(new BridgeTimeoutError(callId, method, timeoutMs));
-            sendCancel(callId);
-          }
-        }, timeoutMs);
-      }
-
-      pending.set(callId, entry);
-
-      const request: BridgeRequest = { callId, method, args };
-      sendRaw(request);
-    });
+    this._promise = runCall<T>(this.callId, options, method, args);
   }
 
   /** Cancel this call. Rejects the promise and tells .NET to cancel. */
@@ -449,4 +441,70 @@ export function cancellableCall<T>(
  */
 export function getPendingCallCount(): number {
   return pending.size;
+}
+
+// ---------------------------------------------------------------------------
+// Frontend implementations — .NET → JS calls
+// ---------------------------------------------------------------------------
+
+const FRONTEND_EVENT = "$frontend";
+const FRONTEND_REPLY = "$frontend.Reply";
+
+interface FrontendRequest {
+  id: string;
+  service: string;
+  method: string;
+  args?: unknown[];
+}
+
+/** Implementations registered by the generated `implement…` functions, keyed by service name. */
+const frontends = new Map<string, object>();
+
+let frontendSubscribed = false;
+
+/**
+ * Registers this window's implementation of a C# `[BridgeFrontend]` interface so .NET can call it.
+ * The generated `implement<Name>` functions call this; application code should use those.
+ * Register at startup: a request that reaches the window before that is not replayed.
+ *
+ * @returns A function that removes the implementation.
+ */
+export function registerFrontend(service: string, implementation: object): () => void {
+  frontends.set(service, implementation);
+
+  if (!frontendSubscribed) {
+    frontendSubscribed = true;
+    on<FrontendRequest>(FRONTEND_EVENT, (request) => {
+      void answerFrontendRequest(request);
+    });
+  }
+
+  return () => {
+    if (frontends.get(service) === implementation) frontends.delete(service);
+  };
+}
+
+/**
+ * Runs the requested method and always answers .NET, with the result or with the error,
+ * so the awaiting C# call never has to wait for its timeout.
+ */
+async function answerFrontendRequest(request: FrontendRequest): Promise<void> {
+  try {
+    const implementation = frontends.get(request.service) as Record<string, unknown> | undefined;
+    const method = implementation?.[request.method];
+    if (typeof method !== "function") {
+      throw new Error(
+        `No implementation of ${request.service}.${request.method} is registered in this window.`
+      );
+    }
+
+    const result: unknown = await method.apply(implementation, request.args ?? []);
+    await call<void>(FRONTEND_REPLY, request.id, result ?? null, "", "");
+  } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    // An empty message would read as success on the .NET side, so always send something.
+    await call<void>(FRONTEND_REPLY, request.id, null, error.message || error.name || "Error", error.name).catch(
+      (replyErr) => console.error("[Bridge] Failed to answer a .NET request:", replyErr)
+    );
+  }
 }

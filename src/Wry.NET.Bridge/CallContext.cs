@@ -16,11 +16,18 @@ public sealed class CallContext
 {
     /// <summary>
     /// The window that sent the current bridge call, or null if unknown.
+    /// Pass it to <see cref="WryBridge.EmitToWindow(WryWindow?, string)"/> to reply to that window only.
     /// </summary>
-    public WryWindow? Window { get; }
+    public WryWindow? Window => Caller as WryWindow;
 
-    internal CallContext(WryWindow? window)
+    /// <summary>
+    /// Whatever identifies the caller to the dispatcher. In an app this is the <see cref="WryWindow"/>;
+    /// the dispatcher itself only compares it, so tests can pass any object.
+    /// </summary>
+    internal object? Caller { get; }
+
+    internal CallContext(object? caller)
     {
-        Window = window;
+        Caller = caller;
     }
 }

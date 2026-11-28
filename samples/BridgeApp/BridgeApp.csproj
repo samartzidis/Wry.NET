@@ -9,8 +9,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Bundle native DLLs inside single-file exe (extracted to temp at runtime) -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <!-- Skip binding generation from shared targets (NuGet-specific path); we run it locally below -->
-    <WryBridgeSkipBindingGeneration>true</WryBridgeSkipBindingGeneration>
+    <!-- Run the binding generator from source instead of the NuGet-packaged tool -->
+    <WryBridgeGeneratorCommand>dotnet run --project ..\..\src\Wry.NET.Bridge.Generator\Wry.NET.Bridge.Generator.csproj --</WryBridgeGeneratorCommand>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,19 +25,10 @@
   <!--
     Import shared build targets from Wry.NET.Bridge.
     NuGet consumers get this automatically; with ProjectReference we import it explicitly.
-    Binding generation is skipped (NuGet-specific path); we run it locally below.
-    Frontend build, copy, runtime.ts copy, and embedding are handled by the shared targets.
+    runtime.ts copy, binding generation (from source, see WryBridgeGeneratorCommand above),
+    frontend build, copy, and embedding are all handled by the shared targets.
   -->
   <Import Project="..\..\src\Wry.NET.Bridge\build\Wry.NET.Bridge.targets" />
-
-  <!--
-    Run the binding generator from source (instead of the NuGet-packaged tool).
-    Runs after Build but before the shared WryBridgeBuildFrontend target so that
-    generated TypeScript bindings are available when Vite builds.
-  -->
-  <Target Name="GenerateBindings" AfterTargets="Build" BeforeTargets="WryBridgeBuildFrontend">
-    <Exec Command="dotnet run --project ..\..\src\Wry.NET.Bridge.Generator\Wry.NET.Bridge.Generator.csproj -- &quot;$(TargetPath)&quot; &quot;frontend\src\bindings&quot;" />
-  </Target>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="8.0.*" />

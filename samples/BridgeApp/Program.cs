@@ -25,8 +25,9 @@ namespace SampleApp
             // Create the WryApp
             using var app = new WryApp();
 
-            // Set up the bridge and register services
-            var bridge = new WryBridge(app, loggerFactory.CreateLogger<WryBridge>());
+            // Set up the bridge and register services. Disposing it (after app.Run() returns, since it is
+            // declared after `app`) cancels calls still in flight and disposes the registered services.
+            using var bridge = new WryBridge(app, loggerFactory.CreateLogger<WryBridge>());
             bridge.RegisterService(new BackendService(bridge));
             
             // Prepare frontend (URL + protocol if embedded/disk) so we can pass at create time

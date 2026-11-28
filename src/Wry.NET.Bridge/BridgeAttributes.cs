@@ -41,3 +41,20 @@ public class BridgeEventAttribute : Attribute
         Name = name;
     }
 }
+
+/// <summary>
+/// Declares a public interface of calls that .NET makes to the frontend, the reverse of a
+/// <see cref="BridgeServiceAttribute"/> service. Every method must return <see cref="Task"/> or
+/// <see cref="Task{TResult}"/>. The generator emits a matching TypeScript interface and an
+/// <c>implement…</c> function for the frontend to register its implementation with; C# then gets
+/// a typed proxy from <see cref="WryBridge.GetFrontend{T}"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Interface)]
+public class BridgeFrontendAttribute : Attribute
+{
+    /// <summary>
+    /// Optional override for the name used on the wire and in the generated <c>implement…</c>
+    /// function. Defaults to the interface name without a leading <c>I</c> (<c>IFrontend</c> becomes <c>Frontend</c>).
+    /// </summary>
+    public string? Name { get; set; }
+}

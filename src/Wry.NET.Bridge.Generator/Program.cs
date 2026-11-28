@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Wry.NET.Bridge.Generator;
 
 /// <summary>
-/// Reflection-based TypeScript binding generator for Wry Bridge services.
+/// Reflection-based TypeScript binding generator for Wry.NET.Bridge services.
 ///
 /// Loads a compiled .NET assembly, discovers types marked with [BridgeService],
 /// and generates typed TypeScript modules that call the bridge runtime.
@@ -33,24 +33,28 @@ class Program
         Console.WriteLine($"[{CodeEmitter.ToolName}] Loading assembly: {assemblyPath}");
         Console.WriteLine($"[{CodeEmitter.ToolName}] Output directory: {outputDir}");
 
+        Diagnostics.Reset();
+
         try
         {
             using var mlc = AssemblyLoader.CreateLoadContext(assemblyPath);
             var assembly = mlc.LoadFromAssemblyPath(assemblyPath);
 
-            // Discover from main assembly and project-referenced assemblies (e.g. Wry.NET, Wry.NET.Bridge)
+            // Discover from main assembly and project-referenced assemblies (e.g. shared service libraries)
             var assembliesToScan = GetAssembliesToScan(assembly, assemblyPath, mlc);
             var services = new List<ServiceDef>();
             var events = new List<EventDef>();
+            var frontends = new List<FrontendDef>();
             foreach (var asm in assembliesToScan)
             {
                 services.AddRange(ServiceDiscovery.DiscoverServices(asm));
                 events.AddRange(ServiceDiscovery.DiscoverEvents(asm));
+                frontends.AddRange(ServiceDiscovery.DiscoverFrontends(asm));
             }
 
-            if (services.Count == 0 && events.Count == 0)
+            if (services.Count == 0 && events.Count == 0 && frontends.Count == 0)
             {
-                Console.WriteLine($"[{CodeEmitter.ToolName}] No [BridgeService] or [BridgeEvent] types found.");
+                Console.WriteLine($"[{CodeEmitter.ToolName}] No [BridgeService], [BridgeEvent] or [BridgeFrontend] types found.");
                 return 0;
             }
 
@@ -77,9 +81,17 @@ class Program
                 ModelCollector.CollectModels(evt.PayloadType, modelTypes, assembly);
             }
 
+            // ... and the types frontend interfaces pass to and get back from the frontend
+            foreach (var method in frontends.SelectMany(f => f.Methods))
+            {
+                ModelCollector.CollectModels(method.ReturnType, modelTypes, assembly);
+                foreach (var param in method.Parameters)
+                    ModelCollector.CollectModels(param.Type, modelTypes, assembly);
+            }
+
             var inputPaths = GetInputAssemblyPaths(assemblyPath, assembliesToScan);
             var inputHash = ComputeInputHash(inputPaths);
-            var expectedFileNames = GetExpectedOutputFileNames(services, events, modelTypes);
+            var expectedFileNames = GetExpectedOutputFileNames(services, events, modelTypes, frontends);
 
             // Skip generation if all expected files exist and have matching hash in first line
             Directory.CreateDirectory(outputDir);
@@ -139,8 +151,18 @@ class Program
                 Console.WriteLine($"[{CodeEmitter.ToolName}] Generated {eventsPath}");
             }
 
+            // Generate the frontend interfaces (calls .NET makes to the frontend)
+            if (frontends.Count > 0)
+            {
+                var frontendsCode = CodeEmitter.GenerateFrontendsFile(frontends, modelTypes);
+                var frontendsPath = Path.Combine(outputDir, "frontends.ts");
+                File.WriteAllText(frontendsPath, hashLine + frontendsCode);
+                generatedFiles.Add(Path.GetFullPath(frontendsPath));
+                Console.WriteLine($"[{CodeEmitter.ToolName}] Generated {frontendsPath}");
+            }
+
             // Generate index.ts barrel export
-            var indexCode = CodeEmitter.GenerateIndexFile(services, events, modelTypes);
+            var indexCode = CodeEmitter.GenerateIndexFile(services, events, modelTypes, frontends);
             var indexPath = Path.Combine(outputDir, "index.ts");
             File.WriteAllText(indexPath, hashLine + indexCode);
             generatedFiles.Add(Path.GetFullPath(indexPath));
@@ -153,8 +175,14 @@ class Program
             // Clean up stale .ts files from previous generations
             StringHelpers.CleanupStaleFiles(outputDir, generatedFiles);
 
-            Console.WriteLine($"[{CodeEmitter.ToolName}] Done. Generated bindings for {services.Count} service(s), {events.Count} event(s), {modelTypes.Count} model(s).");
+            Console.WriteLine($"[{CodeEmitter.ToolName}] Done. Generated bindings for {services.Count} service(s), {events.Count} event(s), {frontends.Count} frontend(s), {modelTypes.Count} model(s).");
             return 0;
+        }
+        catch (BindingException ex)
+        {
+            // A problem in the backend's own code: a build error with its code and no stack trace
+            Console.Error.WriteLine($"[{CodeEmitter.ToolName}] error {ex.Code}: {ex.Message}");
+            return 1;
         }
         catch (Exception ex)
         {
@@ -238,12 +266,13 @@ class Program
     }
 
     /// <summary>
-    /// Returns the list of output file names (e.g. index.ts, Window.ts) that would be generated.
+    /// Returns the list of output file names (e.g. index.ts, Dialog.ts) that would be generated.
     /// </summary>
     private static List<string> GetExpectedOutputFileNames(
         List<ServiceDef> services,
         List<EventDef> events,
-        Dictionary<string, TypeDef> modelTypes)
+        Dictionary<string, TypeDef> modelTypes,
+        List<FrontendDef>? frontends = null)
     {
         var names = new List<string> { "index.ts" };
         foreach (var svc in services)
@@ -252,6 +281,8 @@ class Program
             names.Add("models.ts");
         if (events.Count > 0)
             names.Add("events.ts");
+        if (frontends is { Count: > 0 })
+            names.Add("frontends.ts");
         return names;
     }
 
