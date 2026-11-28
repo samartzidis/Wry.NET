@@ -9,7 +9,7 @@ Managed .NET 10 wrapper for the **wry-native** C API: cross-platform webview win
 
 ## Getting started
 
-See the [root README](../../README.md) for setup, Quick Start, and samples.
+See the [root README](https://github.com/samartzidis/Wry.NET#readme) for setup, Quick Start, and samples.
 
 ## Requirements
 
@@ -24,4 +24,4 @@ For platform-specific needs beyond what Wry.NET wraps, `WryWindow` exposes nativ
 
 ## API coverage
 
-For the mapping from wry’s Rust API to the native C API wrapped here, see [wry-native api-coverage.md](../wry-native/api-coverage.md).
+For the mapping from wry’s Rust API to the native C API wrapped here, see [wry-native api-coverage.md](https://github.com/samartzidis/Wry.NET/blob/main/src/wry-native/api-coverage.md).

@@ -17,7 +17,14 @@
     <PackageTags>webview;native;wry;tao;cross-platform</PackageTags>
     <RepositoryUrl>https://github.com/samartzidis/Wry.NET</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\docs\icon.png" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
 
   <PropertyGroup>
     <!-- CI downloads native binaries here; doesn't exist during local dev -->

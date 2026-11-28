@@ -1,32 +1,125 @@
-name: Build, Test & Package
+name: Build, Test & Release
+
+# Two ways in:
+#  - "Run workflow": build, test and pack, optionally release by hand.
+#  - A push to main: build, test, pack and, if the project version has no
+#    release yet (no v<version> tag), create a GitHub Release for it
+#    automatically (paused for approval if the "publish" environment has
+#    required reviewers). The release notes are the message bodies of the
+#    commits on main since the previous release tag.
+#
+# A release is a GitHub Release with the .nupkg files attached. Nothing is
+# pushed to nuget.org.
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
-      tag_name:
-        description: 'Release tag (e.g. v1.0.0). Leave empty to only build, test and package.'
+      release:
+        description: 'Also create a GitHub Release, using the version already in the csproj/Cargo.toml files. Leave unchecked to only build, test and pack.'
+        required: false
+        type: boolean
+        default: false
+      release_notes:
+        description: 'Release notes (used only when "release" is checked). Empty = the commit message bodies since the previous release, else the version number.'
         required: false
         type: string
+        default: ''
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Test: run .NET unit tests (binding generator and bridge)
+  # Check: decides what this run does. The csproj and Cargo.toml versions are
+  # the single source of truth - no tag or version is typed in by hand; the
+  # release tag is derived from them. Manual runs always build; "release"
+  # follows the input. A push builds and releases only when the version has
+  # no v<version> tag yet.
+  # ---------------------------------------------------------------------------
+  check:
+    runs-on: ubuntu-latest
+    name: Check version
+
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      build: ${{ steps.decide.outputs.build }}
+      release: ${{ steps.decide.outputs.release }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Decide
+        id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          RELEASE_INPUT: ${{ inputs.release }}
+        run: |
+          # tr: the files may have CRLF line endings, which must not end up in the version.
+          csproj_version() { grep -oP '(?<=<Version>)[^<]+' "$1" | head -n1 | tr -d '\r'; }
+          CRATE_VERSION=$(grep -m1 '^version' src/wry-native/Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/' | tr -d '\r')
+          if [ -z "$CRATE_VERSION" ]; then
+            echo "No version found in src/wry-native/Cargo.toml" >&2
+            exit 1
+          fi
+          for f in src/Wry.NET/Wry.NET.csproj \
+                   src/Wry.NET.Bridge/Wry.NET.Bridge.csproj \
+                   src/Wry.NET.Bridge.Generator/Wry.NET.Bridge.Generator.csproj; do
+            V=$(csproj_version "$f")
+            if [ "$V" != "$CRATE_VERSION" ]; then
+              echo "$f <Version>$V</Version> does not match src/wry-native/Cargo.toml version \"$CRATE_VERSION\"" >&2
+              exit 1
+            fi
+          done
+          VERSION=$CRATE_VERSION
+          BUILD=true
+          RELEASE=false
+          # git/ref (singular) is an exact lookup; git/refs would also match
+          # longer tags that merely start with v$VERSION (e.g. v1.0.0-preview.1).
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            RELEASE="$RELEASE_INPUT"
+          elif gh api "repos/$REPO/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already released - nothing to do."
+            BUILD=false
+          else
+            echo "v$VERSION has no release yet - building and releasing it."
+            RELEASE=true
+          fi
+          {
+            echo "version=$VERSION"
+            echo "build=$BUILD"
+            echo "release=$RELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # Test: .NET unit tests (binding generator and bridge) and Rust unit tests
   # ---------------------------------------------------------------------------
   test:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     name: Test
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0.x'
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Test binding generator
         run: dotnet test tests/Wry.NET.Bridge.Generator.Tests/Wry.NET.Bridge.Generator.Tests.csproj -c Release --verbosity normal
@@ -34,10 +127,16 @@ jobs:
       - name: Test bridge
         run: dotnet test tests/Wry.NET.Bridge.Tests/Wry.NET.Bridge.Tests.csproj -c Release --verbosity normal
 
+      - name: cargo test
+        working-directory: src/wry-native
+        run: cargo test
+
   # ---------------------------------------------------------------------------
   # Matrix build: compile the cdylib on each platform
   # ---------------------------------------------------------------------------
   build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +170,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -93,44 +192,63 @@ jobs:
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Upload native binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.rid }}
           path: ${{ matrix.artifact_path }}
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # Package: collect all binaries and produce a NuGet package
+  # Package: collect all binaries and produce the NuGet packages, with the
+  # version the check job read and verified.
   # ---------------------------------------------------------------------------
   package:
-    needs: [build, test]
+    needs: [check, build, test]
+    if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     name: Package NuGet
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Fail if this version was already released
+        if: needs.check.outputs.release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ needs.check.outputs.version }}"
+          if gh api "repos/${{ github.repository }}/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists - bump the version in the csproj files and Cargo.toml before releasing." >&2
+            exit 1
+          fi
 
       - name: Download win-x64 binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: native-win-x64
           path: build/runtimes/win-x64/native
 
       - name: Download linux-x64 binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: native-linux-x64
           path: build/runtimes/linux-x64/native
 
       - name: Download osx-x64 binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: native-osx-x64
           path: build/runtimes/osx-x64/native
 
       - name: Download osx-arm64 binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: native-osx-arm64
           path: build/runtimes/osx-arm64/native
@@ -145,33 +263,81 @@ jobs:
       - name: Pack Wry.NET.Bridge
         run: dotnet pack src/Wry.NET.Bridge/Wry.NET.Bridge.csproj -c Release -o artifacts
 
-      - name: Upload NuGet package
-        uses: actions/upload-artifact@v4
+      - name: Upload NuGet packages
+        uses: actions/upload-artifact@v7
         with:
           name: nuget-package
           path: artifacts/*.nupkg
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
-  # Release: create a GitHub Release with NuGet packages (only when tag_name input is set)
+  # Release: create the GitHub Release (tag derived from the version above,
+  # created automatically since it doesn't exist yet) with the .nupkg files
+  # attached - only when the check job decided to release (the "release"
+  # input, or a push with a new version). Runs in the "publish" environment:
+  # add required reviewers to it under repo Settings > Environments so this
+  # job pauses for approval. The packages are already inspectable from the
+  # "package" job's upload, so the reviewer can check them before approving.
+  # Release notes: the typed input of a manual run, else the message bodies
+  # of the commits since the previous release tag, else the version number.
   # ---------------------------------------------------------------------------
   release:
-    needs: package
-    if: github.event.inputs.tag_name != ''
-    runs-on: windows-latest
+    needs: [check, package]
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    name: Release
+    environment: publish
     permissions:
-      contents: write
+      contents: write   # to create the GitHub Release
+
+    env:
+      TAG: v${{ needs.check.outputs.version }}
+
     steps:
-      - name: Download NuGet artifacts
-        uses: actions/download-artifact@v4
+      # Full history and tags, to find the previous release.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download NuGet packages
+        uses: actions/download-artifact@v8
         with:
           name: nuget-package
-          path: release-packages
+          path: dist
+
+      # The typed notes reach the script through env, never spliced into it.
+      - name: Release notes
+        id: notes
+        shell: bash
+        env:
+          TYPED: ${{ inputs.release_notes }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          if [ -n "$TYPED" ]; then
+            NOTES="$TYPED"
+          else
+            # Bodies (subject lines dropped) of the commits since the previous release tag, oldest
+            # first, blank runs squeezed; without a previous tag, just the latest commit's.
+            PREVIOUS=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)
+            if [ -n "$PREVIOUS" ]; then
+              BODIES=$(git log --reverse --first-parent --format='%b%n' "$PREVIOUS..HEAD")
+            else
+              BODIES=$(git log -1 --format='%b')
+            fi
+            NOTES=$(printf '%s\n' "$BODIES" | cat -s | sed '/./,$!d')
+          fi
+          [ -n "$NOTES" ] || NOTES="$VERSION"
+          {
+            echo 'notes<<END_OF_RELEASE_NOTES'
+            printf '%s\n' "$NOTES"
+            echo 'END_OF_RELEASE_NOTES'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event.inputs.tag_name }}
-          name: Release ${{ github.event.inputs.tag_name }}
-          files: release-packages/*.nupkg
-          generate_release_notes: true
+          tag_name: ${{ env.TAG }}
+          name: Release ${{ env.TAG }}
+          files: dist/*.nupkg
+          body: ${{ steps.notes.outputs.notes }}
