@@ -4,9 +4,8 @@ name: Build, Test & Release
 #  - "Run workflow": build, test and pack, optionally release by hand.
 #  - A push to main: build, test, pack and, if the project version has no
 #    release yet (no v<version> tag), create a GitHub Release for it
-#    automatically (paused for approval if the "publish" environment has
-#    required reviewers). The release notes are the message bodies of the
-#    commits on main since the previous release tag.
+#    automatically. The release notes are the message bodies of the commits
+#    on main since the previous release tag.
 #
 # A release is a GitHub Release with the .nupkg files attached. Nothing is
 # pushed to nuget.org.
@@ -274,19 +273,15 @@ jobs:
   # Release: create the GitHub Release (tag derived from the version above,
   # created automatically since it doesn't exist yet) with the .nupkg files
   # attached - only when the check job decided to release (the "release"
-  # input, or a push with a new version). Runs in the "publish" environment:
-  # add required reviewers to it under repo Settings > Environments so this
-  # job pauses for approval. The packages are already inspectable from the
-  # "package" job's upload, so the reviewer can check them before approving.
-  # Release notes: the typed input of a manual run, else the message bodies
-  # of the commits since the previous release tag, else the version number.
+  # input, or a push with a new version). Release notes: the typed input
+  # of a manual run, else the message bodies of the commits since the
+  # previous release tag, else the version number.
   # ---------------------------------------------------------------------------
   release:
     needs: [check, package]
     if: needs.check.outputs.release == 'true'
     runs-on: ubuntu-latest
     name: Release
-    environment: publish
     permissions:
       contents: write   # to create the GitHub Release
 
