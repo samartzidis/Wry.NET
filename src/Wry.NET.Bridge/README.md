@@ -162,7 +162,7 @@ Disposing rejects new calls, cancels calls in flight (through their `Cancellatio
 
 ## Requirements
 
-- .NET 8+
+- .NET 10+
 - Wry.NET
 - A TypeScript frontend (any framework)
 

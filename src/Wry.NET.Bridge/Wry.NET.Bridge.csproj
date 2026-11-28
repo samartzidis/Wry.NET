@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -26,7 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.*" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.*" />
     <!-- Wry.NET managed wrapper -->
     <ProjectReference Include="..\Wry.NET\Wry.NET.csproj" />
   </ItemGroup>
@@ -50,7 +50,7 @@
     <Exec Command="dotnet publish &quot;$(MSBuildProjectDirectory)\..\Wry.NET.Bridge.Generator\Wry.NET.Bridge.Generator.csproj&quot; -c $(Configuration) -o &quot;$(BaseIntermediateOutputPath)generator-publish&quot;" />
     <ItemGroup>
       <_GeneratorFiles Include="$(BaseIntermediateOutputPath)generator-publish\**\*" />
-      <None Include="@(_GeneratorFiles)" Pack="true" PackagePath="tools\net8.0\%(RecursiveDir)" />
+      <None Include="@(_GeneratorFiles)" Pack="true" PackagePath="tools\net10.0\%(RecursiveDir)" />
     </ItemGroup>
   </Target>
 

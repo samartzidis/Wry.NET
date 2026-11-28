@@ -18,7 +18,7 @@
       $(WryBridgeSkipBindingGeneration) - Set to 'true' to skip binding generation
       $(WryBridgeGeneratorCommand) - The command that runs the generator, for developing this package
                                     itself: the tool then runs from source instead of from the package.
-                                    (default: dotnet "<package>\tools\net8.0\Wry.NET.Bridge.Generator.dll")
+                                    (default: dotnet "<package>\tools\net10.0\Wry.NET.Bridge.Generator.dll")
       $(WryBridgeSkipFrontendBuild) - Set to 'true' to skip npm install/build
       $(WryBridgePackageManager)  - Package manager command          (default: npm)
       $(WryBridgeFrontendProjectDir) - Frontend project directory    (default: frontend)
@@ -32,7 +32,7 @@
     <WryBridgePackageManager Condition="'$(WryBridgePackageManager)' == ''">npm</WryBridgePackageManager>
     <WryBridgeFrontendProjectDir Condition="'$(WryBridgeFrontendProjectDir)' == ''">frontend</WryBridgeFrontendProjectDir>
     <_WryBridgePkgDir>$(MSBuildThisFileDirectory)..\</_WryBridgePkgDir>
-    <WryBridgeGeneratorCommand Condition="'$(WryBridgeGeneratorCommand)' == ''">dotnet &quot;$(_WryBridgePkgDir)tools\net8.0\Wry.NET.Bridge.Generator.dll&quot;</WryBridgeGeneratorCommand>
+    <WryBridgeGeneratorCommand Condition="'$(WryBridgeGeneratorCommand)' == ''">dotnet &quot;$(_WryBridgePkgDir)tools\net10.0\Wry.NET.Bridge.Generator.dll&quot;</WryBridgeGeneratorCommand>
   </PropertyGroup>
 
   <!--

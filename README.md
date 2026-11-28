@@ -49,7 +49,7 @@ Its portability relies on .NET rather than in producing different native target 
 | Project | What it does |
 |---------|----------------|
 | **wry-native** | Rust cdylib exposing a C API for wry (webview) + tao (windowing). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.54.1 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md). |
-| **[Wry.NET](src/Wry.NET/README.md)** | Managed .NET 8 wrapper: P/Invoke bindings, events, and window lifecycle. NuGet: `Wry.NET`. |
+| **[Wry.NET](src/Wry.NET/README.md)** | Managed .NET 10 wrapper: P/Invoke bindings, events, and window lifecycle. NuGet: `Wry.NET`. |
 | **[Wry.NET.Bridge](src/Wry.NET.Bridge/README.md)** | Typed RPC bridge: C# services callable from TypeScript with auto-generated bindings. NuGet: `Wry.NET.Bridge`. Depends on Wry.NET. |
 | **Wry.NET.Bridge.Generator** | CLI that generates TypeScript from `[BridgeService]` assemblies. Used at build time by Wry.NET.Bridge. |
 
@@ -253,7 +253,7 @@ Set these MSBuild properties in your `.csproj`:
 | `WryBridgeOutputDir` | `frontend\src\bindings` | Where `runtime.ts` and generated bindings go |
 | `WryBridgeSkipTypescriptRuntimeCopy` | `false` | Skip copying `runtime.ts` (otherwise it is copied again whenever the package's copy changes) |
 | `WryBridgeSkipBindingGeneration` | `false` | Skip binding generation |
-| `WryBridgeGeneratorCommand` | `dotnet "<package>\tools\net8.0\Wry.NET.Bridge.Generator.dll"` | Command that runs the generator; set it to run the generator from source |
+| `WryBridgeGeneratorCommand` | `dotnet "<package>\tools\net10.0\Wry.NET.Bridge.Generator.dll"` | Command that runs the generator; set it to run the generator from source |
 | `WryBridgeSkipFrontendBuild` | `false` | Skip `npm install` / `npm run build` |
 | `WryBridgePackageManager` | `npm` | Package manager command (`npm`, `pnpm`, `yarn`, etc.) |
 | `WryBridgeFrontendProjectDir` | `frontend` | Frontend project directory (must contain `package.json`) |
@@ -279,7 +279,7 @@ dotnet pack src/Wry.NET.Bridge/Wry.NET.Bridge.csproj -c Release -o nupkg
 
 ## Requirements
 
-- .NET 8+
+- .NET 10+
 - Rust toolchain (for building the native library from source)
 - A TypeScript frontend (any framework)
 
