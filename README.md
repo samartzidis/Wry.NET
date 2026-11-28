@@ -2,27 +2,19 @@
   <img src="docs/app.png" alt="Wry.NET" width="128" />
 </p>
 
-<h1 align="center">Wry.NET</h1>
-
-<p align="center">
-  Cross-platform webview-based desktop application library for .NET using wry + tao.
-</p>
-
 <p align="center">
   <a href="https://github.com/samartzidis/Wry.NET/actions/workflows/build.yml"><img src="https://github.com/samartzidis/Wry.NET/actions/workflows/build.yml/badge.svg" alt="Build, Test &amp; Package" /></a>
 </p>
 
 ---
 
-**Wry.NET** is a managed .NET wrapper around a Rust native library that provides cross-platform webview windows using [wry](https://github.com/tauri-apps/wry) (WebView2 on Windows, WebKit on macOS/Linux) and [tao](https://github.com/tauri-apps/tao) (windowing). It then includes **Wry.NET.Bridge**, a typed RPC bridge with auto-generated TypeScript bindings for building desktop apps with various web frontends.
+**Wry.NET** is a lightweight, managed .NET wrapper around [wry](https://github.com/tauri-apps/wry), the Rust native library of [Tauri](https://tauri.app) that provides cross-platform webview windows. It then goes further by offering syntactic-sugar improvements via **Wry.NET.Bridge**. A typed RPC bridge that auto-generates comprehensive and developer-friendly TypeScript bindings for C#.
 
-Build single executable desktop applications using .NET and your favourite web technology of choice. Mark your C# backend code with `[BridgeService]`, run `dotnet build`, and get fully typed TypeScript functions with IntelliSense — no manual binding code, no code generators to run separately.
+You can build portable, single executable desktop OS applications in .NET and your favourite Web technology of choice.
 
-Wry.NET draws inspiration from cross-platform desktop application frameworks such as [Tauri](https://tauri.app) and [Wails](https://wails.io). Its webview component engine - [wry](https://github.com/tauri-apps/wry) - is sourced from the popular Tauri project so it's battle-tested and well-maintained.
+Wry.NET draws inspiration from cross-platform desktop application frameworks such as [Tauri](https://tauri.app) and [Wails](https://wails.io) but differentiates itself from them by focusing on .NET and by remaining a small, unopinionated library rather than an application framework. In that respect it is closer to [Photino.NET](https://github.com/tryphotino/photino.NET) than to Wails or Tauri. However, it goes beyond Photino.NET by offering automatic .NET-to-TypeScript/JavaScript bindings and by building on the battle-trested wry library used maintained and used by the Tauri project.
 
-Wry.NET differentiates itself from these frameworks by focusing on .NET for the backend and by remaining a small, unopinionated library rather than an application framework. This allows more freedom in development choices and the build process. In that respect it is closer to the [Photino.NET](https://github.com/tryphotino/photino.NET) project than to Wails or Tauri. However, it goes beyond Photino.NET by offering automatic .NET-to-TypeScript/JavaScript bindings and by building on the robust, well maintained wry library.
-
-Its portability relies on .NET rather than in producing different native target executables per target platform. This results in more predictable cross-platform application behaviours and easier builds (no cross-compilations). As it relies on webview, and the .NET runtime, it results in very small portable executables.
+Its portability relies on the portability of the wry component and of .NET, rather than in producing different native target executables per target platform. This results in more predictable cross-platform application behaviours and easier builds (no cross-compilations). As it relies on webview, and the .NET runtime, it results in very small portable executables.
 
 ## Features
 
@@ -42,32 +34,33 @@ Its portability relies on .NET rather than in producing different native target 
 
 ## Repository Structure
 
-| Project | What it does |
-|---------|----------------|
-| **wry-native** | Rust cdylib exposing a C API for wry (webview) + tao (windowing). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.54.1 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md). |
-| **[Wry.NET](src/Wry.NET/README.md)** | Managed .NET 10 wrapper: P/Invoke bindings, events, and window lifecycle. NuGet: `Wry.NET`. |
-| **[Wry.NET.Bridge](src/Wry.NET.Bridge/README.md)** | Typed RPC bridge: C# services callable from TypeScript with auto-generated bindings. NuGet: `Wry.NET.Bridge`. Depends on Wry.NET. |
-| **Wry.NET.Bridge.Generator** | CLI that generates TypeScript from `[BridgeService]` assemblies. Used at build time by Wry.NET.Bridge. |
+
+|Project|What it does|
+|:---|:---|
+|**wry-native**|Rust cdylib exposing a C API for wry (webview) \+ tao (windowing). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.54.1 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md).|
+|[**Wry.NET**](src/Wry.NET/README.md)|Managed .NET 10 wrapper: P/Invoke bindings, events, and window lifecycle. NuGet: `Wry.NET`.|
+|[**Wry.NET.Bridge**](src/Wry.NET.Bridge/README.md)|Typed RPC bridge: C# services callable from TypeScript with auto-generated bindings. NuGet: `Wry.NET.Bridge`. Depends on Wry.NET.|
+|**Wry.NET.Bridge.Generator**|CLI that generates TypeScript from `[BridgeService]` assemblies. Used at build time by Wry.NET.Bridge.|
 
 ## Quick Start
 
-This walkthrough uses **Vite + React + TypeScript**. Other frameworks (Vue, Svelte, Angular, plain TS) work too — just adjust the scaffold command.
+This walkthrough uses **Vite \+ React \+ TypeScript**. Other frameworks (Vue, Svelte, Angular, plain TS) work too — just adjust the scaffold command.
 
-### 1. Create a new project
+### 1\. Create a new project
 
 ```shell
 dotnet new console --use-program-main -n MyWryApp
 cd MyWryApp
 ```
 
-### 2. Install the NuGet packages
+### 2\. Install the NuGet packages
 
 ```shell
 dotnet add package Wry.NET
 dotnet add package Wry.NET.Bridge
 ```
 
-### 3. Scaffold a Vite + React + TypeScript frontend
+### 3\. Scaffold a Vite \+ React \+ TypeScript frontend
 
 From your .NET project root (where the `.csproj` lives):
 
@@ -83,7 +76,7 @@ npm install
 cd ..
 ```
 
-### 4. Configure Vite
+### 4\. Configure Vite
 
 Edit `frontend/vite.config.ts` so Vite outputs to `wwwroot/` and uses relative paths (required for the `app://` custom scheme):
 
@@ -101,7 +94,7 @@ export default defineConfig({
 });
 ```
 
-### 5. Replace `Program.cs`
+### 5\. Replace `Program.cs`
 
 ```csharp
 using System.Reflection;
@@ -149,7 +142,7 @@ public class GreetService
 
 > **Important:** The `[STAThread]` attribute is required on Windows. Without it, the WebView2 control will fail to initialize.
 
-### 6. Call from TypeScript
+### 6\. Call from TypeScript
 
 Replace the contents of `frontend/src/App.tsx`:
 
@@ -177,7 +170,7 @@ function App() {
 export default App;
 ```
 
-### 7. Build and run
+### 7\. Build and run
 
 ```shell
 dotnet build
@@ -238,23 +231,24 @@ var options = new WryWindowCreateOptions { IconPath = "icon.png" };
 window.SetIconFromFile("icon.png");
 ```
 
-Platform support: **Windows** (title bar + taskbar) and **Linux** (title bar). macOS uses the `.app` bundle icon.
+Platform support: **Windows** (title bar \+ taskbar) and **Linux** (title bar). macOS uses the `.app` bundle icon.
 
 ## Configuration
 
 Set these MSBuild properties in your `.csproj`:
 
-| Property | Default | Description |
-|---|---|---|
-| `WryBridgeOutputDir` | `frontend\src\bindings` | Where `runtime.ts` and generated bindings go |
-| `WryBridgeSkipTypescriptRuntimeCopy` | `false` | Skip copying `runtime.ts` (otherwise it is copied again whenever the package's copy changes) |
-| `WryBridgeSkipBindingGeneration` | `false` | Skip binding generation |
-| `WryBridgeGeneratorCommand` | `dotnet "<package>\tools\net10.0\Wry.NET.Bridge.Generator.dll"` | Command that runs the generator; set it to run the generator from source |
-| `WryBridgeSkipFrontendBuild` | `false` | Skip `npm install` / `npm run build` |
-| `WryBridgePackageManager` | `npm` | Package manager command (`npm`, `pnpm`, `yarn`, etc.) |
-| `WryBridgeFrontendProjectDir` | `frontend` | Frontend project directory (must contain `package.json`) |
-| `WryBridgeEmbedFrontend` | `false` | Embed frontend assets for single-file publish |
-| `WryBridgeFrontendDir` | `wwwroot` | Directory containing built frontend assets |
+
+|Property|Default|Description|
+|:---|:---|:---|
+|`WryBridgeOutputDir`|`frontend\src\bindings`|Where `runtime.ts` and generated bindings go|
+|`WryBridgeSkipTypescriptRuntimeCopy`|`false`|Skip copying `runtime.ts` (otherwise it is copied again whenever the package's copy changes)|
+|`WryBridgeSkipBindingGeneration`|`false`|Skip binding generation|
+|`WryBridgeGeneratorCommand`|`dotnet "<package>\tools\net10.0\Wry.NET.Bridge.Generator.dll"`|Command that runs the generator; set it to run the generator from source|
+|`WryBridgeSkipFrontendBuild`|`false`|Skip `npm install` / `npm run build`|
+|`WryBridgePackageManager`|`npm`|Package manager command (`npm`, `pnpm`, `yarn`, etc.)|
+|`WryBridgeFrontendProjectDir`|`frontend`|Frontend project directory (must contain `package.json`)|
+|`WryBridgeEmbedFrontend`|`false`|Embed frontend assets for single-file publish|
+|`WryBridgeFrontendDir`|`wwwroot`|Directory containing built frontend assets|
 
 ## Building from Source
 
@@ -275,19 +269,19 @@ dotnet pack src/Wry.NET.Bridge/Wry.NET.Bridge.csproj -c Release -o nupkg
 
 ## Requirements
 
-- .NET 10+
+- .NET 10\+
 - Rust toolchain (for building the native library from source)
 - A TypeScript frontend (any framework)
 
 ### Platform Requirements
 
-| Platform | WebView Engine | System Dependency |
-|---|---|---|
-| Windows 10+ | WebView2 | Pre-installed on most systems |
-| macOS | WebKit | Built-in |
-| Linux | WebKitGTK | `libgtk-3-dev`, `libwebkit2gtk-4.1-dev` |
+
+|Platform|WebView Engine|System Dependency|
+|:---|:---|:---|
+|Windows 10\+|WebView2|Pre-installed on most systems|
+|macOS|WebKit|Built-in|
+|Linux|WebKitGTK|`libgtk-3-dev`, `libwebkit2gtk-4.1-dev`|
 
 ## License
 
 MIT
-
