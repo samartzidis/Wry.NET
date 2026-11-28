@@ -68,6 +68,7 @@ public sealed class WryApp : IDisposable
     /// <param name="options">Creation options. Null uses defaults.</param>
     /// <param name="onCreated">Called with the live window when materialization succeeds.</param>
     /// <param name="onError">Called with an error message if creation fails.</param>
+    /// <exception cref="WebView2NotFoundException">On Windows, the WebView2 Runtime is not installed.</exception>
     public unsafe void CreateWindow(
         WryWindow? owner,
         WryWindowCreateOptions? options = null,
@@ -75,6 +76,7 @@ public sealed class WryApp : IDisposable
         Action<string>? onError = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        EnsureWebView2Available();
 
         if (options is null)
         {
@@ -346,6 +348,21 @@ public sealed class WryApp : IDisposable
     public static string? GetWebViewVersion()
     {
         return NativeMethods.ReadAndFreeNativeString(NativeMethods.wry_webview_version());
+    }
+
+    // Looked up once per process: whether the runtime is installed does not change while the app runs
+    private static readonly Lazy<bool> s_webView2Available = new(() => !string.IsNullOrEmpty(GetWebViewVersion()));
+
+    /// <summary>
+    /// On Windows, throws <see cref="WebView2NotFoundException"/> if the WebView2 Runtime is not installed. Without this,
+    /// the webview would only fail later inside <see cref="Run"/>, where the window silently never appears.
+    /// The lookup honours <c>WEBVIEW2_BROWSER_EXECUTABLE_FOLDER</c>, so apps that ship a Fixed Version runtime pass.
+    /// Other platforms need no check: WebKitGTK is a load-time dependency of the native library, and macOS always has WebKit.
+    /// </summary>
+    private static void EnsureWebView2Available()
+    {
+        if (OperatingSystem.IsWindows() && !s_webView2Available.Value)
+            throw new WebView2NotFoundException();
     }
 
     public void Dispose()

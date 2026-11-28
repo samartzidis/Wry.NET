@@ -14,7 +14,7 @@ See the [root README](../../README.md) for setup, Quick Start, and samples.
 ## Requirements
 
 - .NET 10+
-- **Windows:** WebView2 (typically pre-installed)
+- **Windows:** the Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and up-to-date Windows 10; often missing on Windows Server, LTSC/IoT and stripped-down images). If it is missing, `WryApp.CreateWindow` throws `WebView2NotFoundException`, whose message links to the installer (`WebView2NotFoundException.DownloadUrl`). Catch it to show your own message.
 - **macOS:** WebKit (built-in)
 - **Linux:** WebKitGTK (`libgtk-3-dev`, `libwebkit2gtk-4.1-dev`)
 
