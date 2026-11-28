@@ -18,10 +18,6 @@
 
 Build single executable desktop applications using .NET and your favourite web technology of choice. Mark your C# backend code with `[BridgeService]`, run `dotnet build`, and get fully typed TypeScript functions with IntelliSense — no manual binding code, no code generators to run separately.
 
-<p align="center">
-  <img src="docs/20260213090133.png" width="640" />
-</p>
-
 Wry.NET draws inspiration from cross-platform desktop application frameworks such as [Tauri](https://tauri.app) and [Wails](https://wails.io). Its webview component engine - [wry](https://github.com/tauri-apps/wry) - is sourced from the popular Tauri project so it's battle-tested and well-maintained.
 
 Wry.NET differentiates itself from these frameworks by focusing on .NET for the backend and by remaining a small, unopinionated library rather than an application framework. This allows more freedom in development choices and the build process. In that respect it is closer to the [Photino.NET](https://github.com/tryphotino/photino.NET) project than to Wails or Tauri. However, it goes beyond Photino.NET by offering automatic .NET-to-TypeScript/JavaScript bindings and by building on the robust, well maintained wry library.

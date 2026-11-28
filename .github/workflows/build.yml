@@ -13,7 +13,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Test: run .NET unit tests (Wry.NET.Bridge.Generator.Tests)
+  # Test: run .NET unit tests (binding generator and bridge)
   # ---------------------------------------------------------------------------
   test:
     runs-on: windows-latest
@@ -28,8 +28,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Test
+      - name: Test binding generator
         run: dotnet test tests/Wry.NET.Bridge.Generator.Tests/Wry.NET.Bridge.Generator.Tests.csproj -c Release --verbosity normal
+
+      - name: Test bridge
+        run: dotnet test tests/Wry.NET.Bridge.Tests/Wry.NET.Bridge.Tests.csproj -c Release --verbosity normal
 
   # ---------------------------------------------------------------------------
   # Matrix build: compile the cdylib on each platform
