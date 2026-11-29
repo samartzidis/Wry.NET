@@ -3,18 +3,18 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/samartzidis/Wry.NET/actions/workflows/build.yml"><img src="https://github.com/samartzidis/Wry.NET/actions/workflows/build.yml/badge.svg" alt="Build, Test &amp; Package" /></a>
+  <a href="https://github.com/samartzidis/Wry.NET/actions/workflows/build.yml"><img src="https://github.com/samartzidis/Wry.NET/actions/workflows/build.yml/badge.svg" alt="Build, Test &amp; Release" /></a>
 </p>
 
 ---
 
 **Wry.NET** is a lightweight, managed .NET wrapper around [wry](https://github.com/tauri-apps/wry), the Rust native library of [Tauri](https://tauri.app) that provides cross-platform webview windows. It then goes further by offering syntactic-sugar improvements via **Wry.NET.Bridge**. A typed RPC bridge that auto-generates comprehensive and developer-friendly TypeScript bindings for C#.
 
-You can build portable, single executable desktop OS applications in .NET and your favourite Web technology of choice.
+You can build desktop applications for Windows, macOS and Linux in .NET, with your favourite web technology for the UI.
 
-Wry.NET draws inspiration from cross-platform desktop application frameworks such as [Tauri](https://tauri.app) and [Wails](https://wails.io) but differentiates itself from them by focusing on .NET and by remaining a small, unopinionated library rather than an application framework. In that respect it is closer to [Photino.NET](https://github.com/tryphotino/photino.NET) than to Wails or Tauri. However, it goes beyond Photino.NET by offering automatic .NET-to-TypeScript/JavaScript bindings and by building on the battle-trested wry library used maintained and used by the Tauri project.
+Wry.NET draws inspiration from cross-platform desktop application frameworks such as [Tauri](https://tauri.app) and [Wails](https://wails.io) but differentiates itself from them by focusing on .NET and by remaining a small, unopinionated library rather than an application framework. In that respect it is closer to [Photino.NET](https://github.com/tryphotino/photino.NET) than to Wails or Tauri. However, it goes beyond Photino.NET by offering automatic .NET-to-TypeScript/JavaScript bindings and by building on the battle-tested wry library maintained and used by the Tauri project.
 
-Its portability relies on the portability of the wry component and of .NET, rather than in producing different native target executables per target platform. This results in more predictable cross-platform application behaviours and easier builds (no cross-compilations). As it relies on webview, and the .NET runtime, it results in very small portable executables.
+Its portability comes from wry and from .NET. Your .NET code is the same on every platform and there is nothing to cross-compile: the `Wry.NET` NuGet package already contains the native library for each [supported platform](#supported-platforms). Because apps use the webview built into the operating system instead of bundling a browser, they stay small.
 
 ## Features
 
@@ -179,20 +179,35 @@ dotnet run
 
 `dotnet build` compiles the .NET project, generates TypeScript bindings in `frontend/src/bindings/`, builds the Vite frontend, and copies the output to the build directory. Click the **Greet** button to see the response from .NET.
 
-## Single-File Publishing
+## Publishing
 
-Embed the frontend into a single executable:
+### Single executable
+
+A single executable is built for one platform, so publish once per platform, passing its runtime identifier (`win-x64`, `linux-x64`, `osx-x64` or `osx-arm64`):
 
 ```shell
 dotnet build
-dotnet publish -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:WryBridgeEmbedFrontend=true
+dotnet publish -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:WryBridgeEmbedFrontend=true
 ```
 
-The first `dotnet build` generates TypeScript bindings and builds the frontend (output goes to `wwwroot/` by default). The subsequent `dotnet publish` with `WryBridgeEmbedFrontend=true` embeds all files from `wwwroot/` as .NET resources in the executable.
+The first `dotnet build` generates TypeScript bindings and builds the frontend (output goes to `wwwroot/` by default). Then `dotnet publish`:
 
-At runtime, `SetFrontend` detects the embedded assets and serves them via a custom `app://` scheme - no files are extracted to disk. If no embedded assets are found (e.g. during normal development), it falls back to loading from `wwwroot/index.html` on disk.
+- `IncludeNativeLibrariesForSelfExtract=true` puts the native Wry.NET library inside the executable. Without it, the library is left next to the executable as a separate file. .NET extracts it to a temporary folder when the app first runs.
+- `WryBridgeEmbedFrontend=true` embeds all files from `wwwroot/` as .NET resources in the executable.
+- `--no-self-contained` leaves the .NET runtime out, so the user's machine needs .NET 10 installed. Leave the option out to include the runtime, at the cost of a much larger file.
+
+At runtime, `SetFrontend` detects the embedded assets and serves them via a custom `app://` scheme, without extracting them to disk. If no embedded assets are found (e.g. during normal development), it falls back to loading from `wwwroot/index.html` on disk.
 
 > **Note:** `WryBridgeEmbedFrontend` can also be used without `PublishSingleFile`. This produces a multi-file output where frontend assets are baked into the assembly rather than loose on disk.
+
+### One build for every platform
+
+Publishing without `-r` produces a folder instead of a single file, but that folder contains the native library for every supported platform. Run it on any of them that has .NET 10 installed:
+
+```shell
+dotnet publish -c Release -p:WryBridgeEmbedFrontend=true
+dotnet MyWryApp.dll
+```
 
 ## Live UI Development
 
@@ -267,20 +282,28 @@ dotnet pack src/Wry.NET/Wry.NET.csproj -c Release -o nupkg
 dotnet pack src/Wry.NET.Bridge/Wry.NET.Bridge.csproj -c Release -o nupkg
 ```
 
+> **Note:** For now the sample projects copy the native library into their output only on Windows. On Linux and macOS, copy `libwry_native.so` or `libwry_native.dylib` from `src/wry-native/target/debug/` (or `release/`) into the sample's output folder yourself.
+
+To build the native library on Linux you also need the GTK and WebKitGTK development packages: `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` on Debian and Ubuntu.
+
 ## Requirements
 
 - .NET 10\+
-- Rust toolchain (for building the native library from source)
+- Rust toolchain (only for building the native library from source)
 - A TypeScript frontend (any framework)
 
-### Platform Requirements
+### Supported Platforms
+
+The `Wry.NET` package contains the native library for these platforms:
+
+|Platform|Runtime identifier|WebView engine|Needed on the user's machine|
+|:---|:---|:---|:---|
+|Windows 10\+ (x64)|`win-x64`|WebView2|The WebView2 Runtime: pre-installed on Windows 11 and up-to-date Windows 10, often missing on Windows Server and LTSC. If it is missing, `CreateWindow` throws `WebView2NotFoundException`.|
+|macOS (Intel)|`osx-x64`|WebKit|Nothing, it is built in|
+|macOS (Apple Silicon)|`osx-arm64`|WebKit|Nothing, it is built in|
+|Linux (x64)|`linux-x64`|WebKitGTK 4.1|WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu) and glibc 2.34 or later: Ubuntu 22.04, Debian 12, Fedora 35, RHEL 9 or newer|
 
 
-|Platform|WebView Engine|System Dependency|
-|:---|:---|:---|
-|Windows 10\+|WebView2|Pre-installed on most systems|
-|macOS|WebKit|Built-in|
-|Linux|WebKitGTK|`libgtk-3-dev`, `libwebkit2gtk-4.1-dev`|
 
 ## License
 
