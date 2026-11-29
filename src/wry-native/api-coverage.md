@@ -2,15 +2,15 @@
 
 This document describes what the **wry-native** C API exposes. Desktop only (Windows, Linux, macOS).
 
-- **wry 0.54** - WebView API (builder options, runtime methods, events); ~60-70% of wry's public API covered below.
-- **tao 0.34** - Windowing API (title, size, position, decorations, fullscreen, cursor, input events, DPI/theme changes, etc.); the cross-platform `Window`/`WindowBuilder` core is essentially fully covered. Platform-specific extension traits (Windows/macOS/Linux modules) remain only partially covered - see the platform-tagged rows below.
+- **wry 0.58** - WebView API (builder options, runtime methods, events); ~60-70% of wry's public API covered below.
+- **tao 0.38** - Windowing API (title, size, position, decorations, fullscreen, cursor, input events, DPI/theme changes, etc.); the cross-platform `Window`/`WindowBuilder` core is essentially fully covered. Platform-specific extension traits (Windows/macOS/Linux modules) remain only partially covered - see the platform-tagged rows below.
 - **App lifecycle** - Exit-requested callback, programmatic exit, window-created / window-creation-error / window-destroyed callbacks; dynamic window creation via `wry_window_create` with `WryWindowConfig`.
 
 **Covered?** ✓ = yes, ✗ = no.
 
 All window and webview builder options are passed at creation time via `WryWindowConfig` (a flat `#[repr(C)]` struct). Runtime setters operate on a live window pointer.
 
-## Window API (tao 0.34)
+## Window API (tao 0.38)
 
 | Category | tao API | Covered? | wry-native / Notes |
 |----------|---------|:--------:|--------------------|
@@ -109,7 +109,7 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **Runtime (Unix)** | `gtk_window`, `default_vbox` | ✓ | `wry_window_get_gtk_window`, `wry_window_get_gtk_box`; C# `WryWindow.GtkWindow`, `WryWindow.GtkBox` (return nint.Zero off Linux). Borrowed GObject pointers, valid until the window is destroyed (do not unref); main thread only |
 | **Not covered (Unix)** | `set_badge_count` | ✗ | None exposed |
 
-## WebView API (wry 0.54)
+## WebView API (wry 0.58)
 
 | Category | wry API | Covered? | wry-native / Notes |
 |----------|---------|:--------:|--------------------|

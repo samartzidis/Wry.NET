@@ -1,6 +1,6 @@
 [package]
 name = "wry-native"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Cross-platform webview C API built on wry + tao"
 license = "MIT"
@@ -12,8 +12,8 @@ crate-type = ["cdylib"]
 devtools = []
 
 [dependencies]
-wry = "0.54"
-tao = "0.34"
+wry = "0.58"
+tao = "0.38"
 once_cell = "1"
 http = "1"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "bmp", "gif"] }
@@ -21,8 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = "0.61"
+windows = "0.62"
 
-# Same gtk-rs version tao 0.34 already uses (not an extra crate); for the raw GTK handle getters
+# Same gtk-rs version tao 0.38 already uses (not an extra crate); for the raw GTK handle getters
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18"
+gtk = "0.19"
