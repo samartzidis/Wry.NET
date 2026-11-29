@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   MSBuild targets for local development with the wry_native Rust library.
-  
+
   This file handles:
   1. Running `cargo build` before the .NET build (incremental - skips if unchanged)
-  2. Copying the correct DLL (debug/release) to the output directory
-  
+  2. Copying the native library (debug/release) to the output directory, under the platform's
+     file name: wry_native.dll (Windows), libwry_native.so (Linux) or libwry_native.dylib (macOS)
+
   Properties:
-  - WryNativeSkipCargoBuild: Set to 'true' to skip cargo build (for CI or NuGet consumers)
+  - WryNativeSkipCargoBuild: Set to 'true' to skip cargo build and the copy (for CI or NuGet consumers)
   - WryNativeRoot: Path to the native source directory (auto-detected from this file's location)
 -->
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
@@ -19,31 +20,43 @@
     <WryNativeCargoProfile Condition="'$(Configuration)' != 'Release'">debug</WryNativeCargoProfile>
     <WryNativeCargoArgs Condition="'$(Configuration)' == 'Release'">--release</WryNativeCargoArgs>
     <WryNativeCargoArgs Condition="'$(Configuration)' != 'Release'"></WryNativeCargoArgs>
-    <WryNativeDllPath>$(WryNativeRoot)target\$(WryNativeCargoProfile)\wry_native.dll</WryNativeDllPath>
+    <WryNativeLibName Condition="$([MSBuild]::IsOSPlatform('Windows'))">wry_native.dll</WryNativeLibName>
+    <WryNativeLibName Condition="$([MSBuild]::IsOSPlatform('OSX'))">libwry_native.dylib</WryNativeLibName>
+    <WryNativeLibName Condition="'$(WryNativeLibName)' == ''">libwry_native.so</WryNativeLibName>
+    <WryNativeLibPath>$([MSBuild]::NormalizePath('$(WryNativeRoot)', 'target', '$(WryNativeCargoProfile)', '$(WryNativeLibName)'))</WryNativeLibPath>
   </PropertyGroup>
 
   <!--
     Run cargo build before the .NET build. BeforeBuild, not Build: "BeforeTargets=Build" runs after the
-    build's own steps, including the one that copies the DLL to the output folder, so the app would always
-    get the DLL from the previous cargo build.
+    build's own steps, including the one that copies the library to the output folder, so the app would always
+    get the library from the previous cargo build.
   -->
   <Target Name="WryNativeCargoBuild"
           BeforeTargets="BeforeBuild"
           Condition="'$(WryNativeSkipCargoBuild)' != 'true' And Exists('$(WryNativeRoot)Cargo.toml')">
     <Message Importance="high" Text="Building native library ($(WryNativeCargoProfile))..." />
-    <Exec Command="cargo build $(WryNativeCargoArgs)" 
-          WorkingDirectory="$(WryNativeRoot)" 
+    <Exec Command="cargo build $(WryNativeCargoArgs)"
+          WorkingDirectory="$(WryNativeRoot)"
           StandardOutputImportance="low"
           StandardErrorImportance="high" />
   </Target>
 
-  <!-- Copy the native DLL to output directory -->
-  <ItemGroup Condition="'$(WryNativeSkipCargoBuild)' != 'true'">
-    <None Include="$(WryNativeDllPath)"
-          Condition="Exists('$(WryNativeDllPath)')"
-          CopyToOutputDirectory="PreserveNewest"
-          Link="wry_native.dll"
-          Visible="false" />
-  </ItemGroup>
+  <!--
+    Copy the native library to the output directory. The item is added inside a target, after cargo has run:
+    an item outside a target is evaluated before any target runs, so on a fresh clone (no library built yet)
+    its Exists condition was false and the first build left the library out.
+  -->
+  <Target Name="WryNativeAddLibrary"
+          BeforeTargets="BeforeBuild"
+          DependsOnTargets="WryNativeCargoBuild"
+          Condition="'$(WryNativeSkipCargoBuild)' != 'true'">
+    <Warning Condition="!Exists('$(WryNativeLibPath)')" Text="Native library not found at $(WryNativeLibPath); the app will fail to start." />
+    <ItemGroup Condition="Exists('$(WryNativeLibPath)')">
+      <None Include="$(WryNativeLibPath)"
+            CopyToOutputDirectory="PreserveNewest"
+            Link="$(WryNativeLibName)"
+            Visible="false" />
+    </ItemGroup>
+  </Target>
 
 </Project>

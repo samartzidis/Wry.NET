@@ -17,7 +17,7 @@ See the [root README](https://github.com/samartzidis/Wry.NET#readme) for setup, 
 - **Windows:** the Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and up-to-date Windows 10; often missing on Windows Server, LTSC/IoT and stripped-down images). If it is missing, `WryApp.CreateWindow` throws `WebView2NotFoundException`, whose message links to the installer (`WebView2NotFoundException.DownloadUrl`). Catch it to show your own message.
 - **macOS:** WebKit (built-in)
 - **Linux (x64):** WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu) and glibc 2.34 or later (Ubuntu 22.04, Debian 12 or newer)
-- Native libraries are included for `win-x64`, `linux-x64`, `osx-x64` and `osx-arm64`. Linux and macOS are not yet tested.
+- Native libraries are included for `win-x64`, `linux-x64`, `osx-x64` and `osx-arm64`. macOS is not yet tested.
 
 ## Native handles
 

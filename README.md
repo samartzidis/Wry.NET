@@ -37,7 +37,7 @@ Its portability comes from wry and from .NET. Your .NET code is the same on ever
 
 |Project|What it does|
 |:---|:---|
-|**wry-native**|Rust cdylib exposing a C API for wry (webview) \+ tao (windowing). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.54.1 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md).|
+|**wry-native**|Rust cdylib exposing a C API for wry (webview) \+ tao (windowing). Consumed by Wry.NET via P/Invoke. For a detailed mapping of the wry 0.58 API to the wry-native C API, see [src/wry-native/api-coverage.md](src/wry-native/api-coverage.md).|
 |[**Wry.NET**](src/Wry.NET/README.md)|Managed .NET 10 wrapper: P/Invoke bindings, events, and window lifecycle. NuGet: `Wry.NET`.|
 |[**Wry.NET.Bridge**](src/Wry.NET.Bridge/README.md)|Typed RPC bridge: C# services callable from TypeScript with auto-generated bindings. NuGet: `Wry.NET.Bridge`. Depends on Wry.NET.|
 |**Wry.NET.Bridge.Generator**|CLI that generates TypeScript from `[BridgeService]` assemblies. Used at build time by Wry.NET.Bridge.|
@@ -258,7 +258,7 @@ Set these MSBuild properties in your `.csproj`:
 |`WryBridgeOutputDir`|`frontend\src\bindings`|Where `runtime.ts` and generated bindings go|
 |`WryBridgeSkipTypescriptRuntimeCopy`|`false`|Skip copying `runtime.ts` (otherwise it is copied again whenever the package's copy changes)|
 |`WryBridgeSkipBindingGeneration`|`false`|Skip binding generation|
-|`WryBridgeGeneratorCommand`|`dotnet "<package>\tools\net10.0\Wry.NET.Bridge.Generator.dll"`|Command that runs the generator; set it to run the generator from source|
+|`WryBridgeGeneratorCommand`|`dotnet "<package>/tools/net10.0/Wry.NET.Bridge.Generator.dll"`|Command that runs the generator; set it to run the generator from source|
 |`WryBridgeSkipFrontendBuild`|`false`|Skip `npm install` / `npm run build`|
 |`WryBridgePackageManager`|`npm`|Package manager command (`npm`, `pnpm`, `yarn`, etc.)|
 |`WryBridgeFrontendProjectDir`|`frontend`|Frontend project directory (must contain `package.json`)|
@@ -281,8 +281,6 @@ dotnet test tests/Wry.NET.Bridge.Generator.Tests/Wry.NET.Bridge.Generator.Tests.
 dotnet pack src/Wry.NET/Wry.NET.csproj -c Release -o nupkg
 dotnet pack src/Wry.NET.Bridge/Wry.NET.Bridge.csproj -c Release -o nupkg
 ```
-
-> **Note:** For now the sample projects copy the native library into their output only on Windows. On Linux and macOS, copy `libwry_native.so` or `libwry_native.dylib` from `src/wry-native/target/debug/` (or `release/`) into the sample's output folder yourself.
 
 To build the native library on Linux you also need the GTK and WebKitGTK development packages: `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` on Debian and Ubuntu.
 

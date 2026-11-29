@@ -32,7 +32,8 @@
     <WryBridgePackageManager Condition="'$(WryBridgePackageManager)' == ''">npm</WryBridgePackageManager>
     <WryBridgeFrontendProjectDir Condition="'$(WryBridgeFrontendProjectDir)' == ''">frontend</WryBridgeFrontendProjectDir>
     <_WryBridgePkgDir>$(MSBuildThisFileDirectory)..\</_WryBridgePkgDir>
-    <WryBridgeGeneratorCommand Condition="'$(WryBridgeGeneratorCommand)' == ''">dotnet &quot;$(_WryBridgePkgDir)tools\net10.0\Wry.NET.Bridge.Generator.dll&quot;</WryBridgeGeneratorCommand>
+    <!-- NormalizePath gives the platform's separators: a "\" left in an Exec command is part of the file name on Linux and macOS. -->
+    <WryBridgeGeneratorCommand Condition="'$(WryBridgeGeneratorCommand)' == ''">dotnet &quot;$([MSBuild]::NormalizePath('$(_WryBridgePkgDir)', 'tools', 'net10.0', 'Wry.NET.Bridge.Generator.dll'))&quot;</WryBridgeGeneratorCommand>
   </PropertyGroup>
 
   <!--

@@ -9,8 +9,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Bundle native DLLs inside single-file exe (extracted to temp at runtime) -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <!-- Run the binding generator from source instead of the NuGet-packaged tool -->
-    <WryBridgeGeneratorCommand>dotnet run --project ..\..\src\Wry.NET.Bridge.Generator\Wry.NET.Bridge.Generator.csproj --</WryBridgeGeneratorCommand>
+    <!-- Run the binding generator from source instead of the NuGet-packaged tool (forward slashes work on every OS) -->
+    <WryBridgeGeneratorCommand>dotnet run --project ../../src/Wry.NET.Bridge.Generator/Wry.NET.Bridge.Generator.csproj --</WryBridgeGeneratorCommand>
   </PropertyGroup>
 
   <ItemGroup>
