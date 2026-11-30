@@ -4,8 +4,9 @@ Managed .NET 10 wrapper for the **wry-native** C API: cross-platform webview win
 
 ## Main types
 
-- **`WryApp`** — App lifecycle: create windows, then `Run()` to enter the event loop. Fires `ExitRequested` when all windows close.
+- **`WryApp`** — App lifecycle: create windows, then `Run()` to enter the event loop. Fires `ExitRequested` when all windows close or on `Exit()` (cancellable), and `Exiting` once when the event loop ends however it ends.
 - **`WryWindow`** — Configure (title, size, URL, etc.) before run; after run, use properties, methods, events, and `Dispatch()` for cross-thread calls.
+- **`WryMenu`**, **`WrySubmenu`**, **`WryMenuItem`**, **`WryCheckMenuItem`**, **`WryIconMenuItem`**, **`WryPredefinedMenuItem`** — Native menus: set `WryApp.Menu` (all windows; the app menu bar on macOS) or `WryWindow.Menu` (one window, Windows/Linux), or show one with `WryWindow.ShowContextMenu`. Clicks raise `Clicked` on the item and `WryApp.MenuItemClicked`.
 
 ## Getting started
 

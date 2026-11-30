@@ -11,5 +11,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/Wry.NET.Bridge.Generator.Tests/Wry.NET.Bridge.Generator.Tests.csproj" />
     <Project Path="tests/Wry.NET.Bridge.Tests/Wry.NET.Bridge.Tests.csproj" />
+    <Project Path="tests/Wry.NET.UITests/Wry.NET.UITests.csproj" />
   </Folder>
 </Solution>

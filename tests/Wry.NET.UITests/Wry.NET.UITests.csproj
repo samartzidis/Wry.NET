@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    UI tests: a console app that drives a real Wry.NET app with real key presses. Not a test-framework
+    project, so `dotnet test` skips it. Run it with `dotnet run` (Windows) or run-linux.sh. See README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <!-- Needed by LibraryImport (user32 calls that send keys and read focus) -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Wry.NET\Wry.NET.csproj" />
+  </ItemGroup>
+
+  <!-- A real icon for the icon-item checks -->
+  <ItemGroup>
+    <None Include="..\..\samples\HelloWorld\app.ico" Link="app.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Auto-build native library and copy it to the output (dev workflow) -->
+  <Import Project="..\..\samples\dev.targets" />
+
+</Project>

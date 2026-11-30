@@ -5,6 +5,7 @@ This document describes what the **wry-native** C API exposes. Desktop only (Win
 - **wry 0.58** - WebView API (builder options, runtime methods, events); ~60-70% of wry's public API covered below.
 - **tao 0.38** - Windowing API (title, size, position, decorations, fullscreen, cursor, input events, DPI/theme changes, etc.); the cross-platform `Window`/`WindowBuilder` core is essentially fully covered. Platform-specific extension traits (Windows/macOS/Linux modules) remain only partially covered - see the platform-tagged rows below.
 - **App lifecycle** - Exit-requested callback, programmatic exit, window-created / window-creation-error / window-destroyed callbacks; dynamic window creation via `wry_window_create` with `WryWindowConfig`.
+- **muda 0.22** - Native menus (menu bars, context menus, accelerators); the cross-platform API is fully covered, see [Menus](#menus-muda-022).
 
 **Covered?** ✓ = yes, ✗ = no.
 
@@ -195,9 +196,44 @@ All window and webview builder options are passed at creation time via `WryWindo
 | Category | API | wry-native |
 |----------|-----|------------|
 | **App** | Create / run / destroy | `wry_app_new`, `wry_app_run`, `wry_app_destroy` |
-| **App** | Exit requested callback | `wry_app_on_exit_requested` - fires when all windows close or on `wry_app_exit`; callback receives `has_code` + `code`, returns bool (allow/prevent) |
+| **App** | Exit requested callback | `wry_app_on_exit_requested` - fires when all windows close, on `wry_app_exit`, or on the predefined Quit item (Windows/Linux); callback receives `has_code` + `code`, returns bool (allow/prevent) |
 | **App** | Window created callback | `wry_app_on_window_created` - fires when a window is materialized and live; callback receives `ctx`, `window_id`, `window_ptr` |
 | **App** | Window creation error callback | `wry_app_on_window_creation_error` - fires when dynamic window creation fails; callback receives `ctx`, `window_id`, `error_message` (UTF-8) |
 | **App** | Window destroyed callback | `wry_app_on_window_destroyed` - fires when a window has been destroyed (platform Destroyed event); callback receives `ctx`, `window_id` |
 | **App** | Programmatic exit | `wry_app_exit(app, code)` - request exit from any thread; fires exit-requested callback with the code |
+| **App** | Main-thread dispatch | `wry_app_dispatch(app, cb, ctx)` - run a callback on the event loop thread, not tied to a window; safe from any thread, and callbacks posted before `wry_app_run` run once the loop starts |
+| **App** | Exiting callback | `wry_app_on_exiting` - fires once on the main thread when the event loop ends (tao `LoopDestroyed`), however it ends; cannot cancel. On macOS a system quit ends the process right after it, so `wry_app_run` does not return |
+| **App** | Menu event callback | `wry_app_on_menu_event` - fires on the main thread when a menu item is clicked or its accelerator pressed; callback receives the item's string ID |
 | **Window** | Dynamic creation | `wry_window_create` with `WryWindowConfig`; if called on main thread, created synchronously; otherwise queued and created on main thread. Returns 0 on sync creation failure. |
+
+## Menus (muda 0.22)
+
+Native menus from [muda](https://github.com/tauri-apps/muda) (implementation: `src/menu.rs`). Every muda object lives in a main-thread registry and is passed to C as a non-zero `u64` handle; all menu functions must run on the main thread (a call from another thread finds no handles and fails). `wry_menu_free` releases a handle; menus and windows that still use the object keep it alive.
+
+| Category | muda API | Covered? | wry-native |
+|----------|----------|----------|------------|
+| **Create** | `Menu::new` / `with_id` | ✓ | `wry_menu_new(id)` - root menu: menu bar or context menu |
+| **Create** | `Submenu::new` / `with_id` | ✓ | `wry_submenu_new(id, text, enabled)` |
+| **Create** | `MenuItem::new` / `with_id` | ✓ | `wry_menu_item_new(id, text, enabled, accelerator)` |
+| **Create** | `CheckMenuItem::new` / `with_id` | ✓ | `wry_check_menu_item_new(id, text, enabled, checked, accelerator)` |
+| **Create** | `IconMenuItem::new` / `with_id` | ✓ | `wry_icon_menu_item_new(id, text, enabled, icon_bytes, len, accelerator)`; icons are PNG/ICO/JPEG/BMP/GIF bytes |
+| **Create** | `PredefinedMenuItem::*` (all 29, incl. `section_header`, `about` + `AboutMetadata`) | ✓ | `wry_predefined_menu_item_new(kind, text, about)`. Quit on Windows/Linux is a plain item the run loop turns into an exit request (muda's calls `PostQuitMessage` on Windows, skipping `ExitRequested`, and does nothing on GTK) |
+| **Lifetime / ID** | `id`, drop | ✓ | `wry_menu_get_id`, `wry_menu_free` |
+| **Containers** | `append`, `prepend`, `insert`, `remove`, `remove_at`, `items().len()` | ✓ | `wry_menu_append`, `wry_menu_insert`, `wry_menu_remove`, `wry_menu_remove_at`, `wry_menu_item_count` (menus and submenus) |
+| **Containers** | `items()` (enumerate children) | ✗ | The C# wrapper keeps its own child list |
+| **Items** | `text` / `set_text`, `is_enabled` / `set_enabled`, `is_checked` / `set_checked` | ✓ | `wry_menu_item_get_text` / `_set_text`, `_is_enabled` / `_set_enabled`, `_is_checked` / `_set_checked` |
+| **Items** | `set_accelerator`, `set_key_accelerator` | ✓ | `wry_menu_item_set_accelerator(handle, "CmdOrCtrl+Shift+S")`: one string, parsed as `Accelerator` (physical key) and else as `KeyAccelerator` (character, e.g. `"Ctrl++"`); null clears |
+| **Items** | `set_icon`, `set_native_icon` (icon items, submenus) | ✓ | `wry_menu_item_set_icon`, `wry_menu_item_set_native_icon(handle, kind, raw_id, raw_name)` (named `NativeIcon`s, or raw: Windows `SHSTOCKICONID` / icon name elsewhere) |
+| **Items (macOS)** | `set_icon_templated`, `Submenu::set_as_windows_menu_for_nsapp`, `set_as_help_menu_for_nsapp` | ✓ | `wry_menu_item_set_icon_template`, `wry_submenu_set_as_windows_menu_for_nsapp`, `wry_submenu_set_as_help_menu_for_nsapp` (no-ops elsewhere) |
+| **Items (macOS)** | `set_attributed_title` | ✗ | Takes an `NSAttributedString` |
+| **Window menu bar** | `init_for_hwnd` / `init_for_gtk_window`, `remove_for_*` | ✓ | `wry_window_set_menu(win, menu)` (0 removes) and `WryWindowConfig.menu` at creation; on Linux the bar goes above the webview in the window's GTK box. Windows and Linux only |
+| **Window menu bar** | `show_for_*`, `hide_for_*`, `is_visible_on_*` | ✓ | `wry_window_set_menu_visible`, `wry_window_is_menu_visible`. Accelerators keep working while the bar is hidden (disabled items stay inert) on both platforms; neither is muda's default |
+| **Window menu bar (Win)** | `set_theme_for_hwnd` | ✓ | `wry_window_set_menu_theme(win, 0 Dark / 1 Light / 2 Auto)` |
+| **App menu bar (macOS)** | `init_for_nsapp`, `remove_for_nsapp` | ✓ | `wry_app_set_menu(menu)` (0 removes) |
+| **Context menus** | `show_context_menu_for_hwnd` / `_for_gtk_window` / `_for_nsview` | ✓ | `wry_window_show_context_menu(win, menu, has_position, x, y)` - a menu or submenu, at the cursor or at logical (x, y) from the content area's top-left |
+| **Native handles** | `hpopupmenu`, `ns_menu`, `gtk_context_menu` | ✓ | `wry_menu_get_native_handle` (borrowed) |
+| **Native handles** | `haccel`, `gtk_menubar_for_gtk_window`, `attach_menu_subclass_for_hwnd` | ✗ | Used internally (accelerators) or only needed for tray icons |
+| **Events** | `MenuEvent::set_event_handler` | ✓ | Used internally: clicks are posted to the event loop and delivered by `wry_app_on_menu_event` |
+| **Not covered** | `MenuEvent::receiver`, `snapshot` module (`MenuChangeEvent`, `*Snapshot`), `gtk4` feature | ✗ | Replaced by the event callback; snapshots serve tray/accessibility mirrors; tao uses GTK 3 |
+
+**Accelerators on Windows.** Windows only delivers accelerators when the message loop translates key presses. wry-native does this in two places: a tao message hook (`with_msg_hook`, keys sent to the window itself) and the WebView2 controller's `AcceleratorKeyPressed` event, because while the webview has focus its key presses go to WebView2's browser process and never reach the message loop. A key that fires a menu item is marked handled, so the page does not also receive it.

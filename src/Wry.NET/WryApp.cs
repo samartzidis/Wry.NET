@@ -16,16 +16,82 @@ public sealed class WryApp : IDisposable
     private readonly Dictionary<nuint, Action<WryWindow>?> _onCreatedCallbacks = [];
     private readonly Dictionary<nuint, Action<string>?> _onErrorCallbacks = [];
     internal int MainThreadId { get; } = Environment.CurrentManagedThreadId;
+    private WryMenu? _menu;
+
+    /// <summary>The most recently created, not yet disposed app (menus use it to reach the main thread).</summary>
+    internal static WryApp? Current { get; private set; }
+
+    internal bool IsOnMainThread => Environment.CurrentManagedThreadId == MainThreadId;
+
+    /// <summary>True while <see cref="Run"/> is executing the event loop.</summary>
+    internal bool IsRunning { get; private set; }
 
     /// <summary>All windows created by this app.</summary>
     public IReadOnlyList<WryWindow> Windows => _windows;
 
     /// <summary>
-    /// Raised when all windows have closed. Set
+    /// The application menu. On macOS this is the menu bar shared by all windows; its first submenu
+    /// becomes the application menu (named after the app by macOS). On Windows and Linux it is the
+    /// default menu bar of every window whose <see cref="WryWindow.Menu"/> is null, including
+    /// windows created later. Null removes it.
+    /// </summary>
+    /// <remarks>
+    /// macOS routes the clipboard shortcuts (Cmd+C, Cmd+V, ...) through the menu bar, so include an
+    /// Edit submenu with <see cref="WryPredefinedMenuItem.Copy"/>, <see cref="WryPredefinedMenuItem.Paste"/>
+    /// and the other predefined editing items.
+    /// </remarks>
+    public WryMenu? Menu
+    {
+        get => _menu;
+        set
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _menu = value;
+            if (OperatingSystem.IsMacOS())
+            {
+                var handle = value?.Handle ?? 0;
+                // Install once the event loop runs, after AppKit has finished launching
+                if (IsRunning && IsOnMainThread)
+                    NativeMethods.wry_app_set_menu(handle);
+                else
+                    PostToMainThread(() => NativeMethods.wry_app_set_menu(handle));
+            }
+            else
+            {
+                MenuThread.Post(() =>
+                {
+                    foreach (var window in _windows)
+                        window.ApplyMenu();
+                });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Raised on the main thread when any menu item is clicked or its accelerator pressed, after
+    /// the item's own <see cref="WryMenuItemBase.Clicked"/> event.
+    /// </summary>
+    public event EventHandler<MenuItemClickedEventArgs>? MenuItemClicked;
+
+    /// <summary>
+    /// Raised when all windows have closed, when <see cref="Exit"/> is called, and (on Windows
+    /// and Linux) when the predefined Quit menu item is chosen. Set
     /// <see cref="ExitRequestedEventArgs.Cancel"/> to true to keep the event
     /// loop running. If no handler cancels, the application exits.
     /// </summary>
     public event EventHandler<ExitRequestedEventArgs>? ExitRequested;
+
+    /// <summary>
+    /// Raised once on the main thread when the event loop ends, however it ends: all windows
+    /// closed, <see cref="Exit"/>, the predefined Quit menu item, or the operating system quitting
+    /// the app. It cannot be cancelled; use <see cref="ExitRequested"/> for that.
+    /// <para>
+    /// On macOS, quitting through the system (Cmd+Q or the predefined Quit item, the Dock's Quit,
+    /// logging out) ends the process right after this event, so <see cref="Run"/> does not return
+    /// and code after it never runs. Put cleanup that must always happen here.
+    /// </para>
+    /// </summary>
+    public event EventHandler? Exiting;
 
     /// <summary>
     /// Raised when any window has been destroyed (platform Destroyed event).
@@ -43,6 +109,19 @@ public sealed class WryApp : IDisposable
         if (Handle == 0)
             throw new InvalidOperationException("Failed to create WryApp native handle.");
         _gcHandle = GCHandle.Alloc(this);
+        Current = this;
+    }
+
+    /// <summary>
+    /// Queue an action for the main thread. Safe from any thread; actions queued before
+    /// <see cref="Run"/> run once the event loop starts.
+    /// </summary>
+    internal unsafe void PostToMainThread(Action action)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var handle = GCHandle.Alloc(action);
+        delegate* unmanaged[Cdecl]<nint, void> fp = &AppDispatchBridge;
+        NativeMethods.wry_app_dispatch(Handle, (nint)fp, GCHandle.ToIntPtr(handle));
     }
 
     /// <summary>
@@ -83,8 +162,10 @@ public sealed class WryApp : IDisposable
             options = new WryWindowCreateOptions { DataDirectory = GetDefaultDataDirectory() };
         }
 
-        var window = new WryWindow(this);
+        var window = new WryWindow(this, options.Menu);
         _windows.Add(window);
+        // Window menus exist on Windows and Linux only; macOS uses the app menu
+        var initialMenu = OperatingSystem.IsMacOS() ? 0 : (options.Menu ?? _menu)?.Handle ?? 0;
 
         List<GCHandle>? pinnedProtocolHandles = null;
         byte[]? iconBytes = null;
@@ -225,6 +306,7 @@ public sealed class WryApp : IDisposable
                     WindowClassname = windowClassnamePtr,
                     OwnerWindowId = owner?.Id ?? 0u,
                     ParentWindowId = 0,
+                    Menu = initialMenu,
                 };
                 WryWindow.PopulateCallbacks(ref config, window.GCHandlePtr);
                 id = NativeMethods.wry_window_create(Handle, 0, 0, (nint)(&config));
@@ -251,6 +333,7 @@ public sealed class WryApp : IDisposable
             throw new InvalidOperationException("Failed to create native window.");
 
         window.SetWindowId(id);
+        window.SetInitialMenu(initialMenu);
         if (pinnedProtocolHandles != null)
             window.AddPinnedProtocolHandles(pinnedProtocolHandles);
 
@@ -311,6 +394,8 @@ public sealed class WryApp : IDisposable
         // Register the exit-requested callback.
         delegate* unmanaged[Cdecl]<byte, int, nint, byte> fp = &ExitRequestedBridge;
         NativeMethods.wry_app_on_exit_requested(Handle, (nint)fp, GCHandle.ToIntPtr(_gcHandle));
+        delegate* unmanaged[Cdecl]<nint, void> onExiting = &ExitingBridge;
+        NativeMethods.wry_app_on_exiting(Handle, (nint)onExiting, GCHandle.ToIntPtr(_gcHandle));
 
         // Register window-created and creation-error callbacks (for initial and dynamic windows).
         delegate* unmanaged[Cdecl]<nint, nuint, nint, void> onCreated = &WindowCreatedBridge;
@@ -319,9 +404,19 @@ public sealed class WryApp : IDisposable
         NativeMethods.wry_app_on_window_creation_error(Handle, (nint)onError, GCHandle.ToIntPtr(_gcHandle));
         delegate* unmanaged[Cdecl]<nint, nuint, void> onDestroyed = &WindowDestroyedBridge;
         NativeMethods.wry_app_on_window_destroyed(Handle, (nint)onDestroyed, GCHandle.ToIntPtr(_gcHandle));
+        delegate* unmanaged[Cdecl]<nint, nint, void> onMenu = &MenuEventBridge;
+        NativeMethods.wry_app_on_menu_event(Handle, (nint)onMenu, GCHandle.ToIntPtr(_gcHandle));
 
         // This blocks until the application exits.
-        NativeMethods.wry_app_run(Handle);
+        IsRunning = true;
+        try
+        {
+            NativeMethods.wry_app_run(Handle);
+        }
+        finally
+        {
+            IsRunning = false;
+        }
 
         // After run returns, clear native pointers.
         foreach (var window in _windows)
@@ -382,6 +477,9 @@ public sealed class WryApp : IDisposable
             NativeMethods.wry_app_destroy(Handle);
             Handle = 0;
         }
+
+        if (ReferenceEquals(Current, this))
+            Current = null;
     }
 
     // =======================================================================
@@ -404,6 +502,14 @@ public sealed class WryApp : IDisposable
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ExitingBridge(nint ctx)
+    {
+        if (ctx == 0) return;
+        if (GCHandle.FromIntPtr(ctx).Target is WryApp app)
+            app.Exiting?.Invoke(app, EventArgs.Empty);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void WindowCreatedBridge(nint ctx, nuint windowId, nint windowPtr)
     {
         if (ctx == 0 || windowPtr == 0) return;
@@ -418,6 +524,8 @@ public sealed class WryApp : IDisposable
             if (window is not null)
             {
                 window.SetNativePtr(windowPtr);
+                // Catch up with menu changes made between CreateWindow and now
+                window.ApplyMenu();
 
                 if (app._onCreatedCallbacks.Remove(windowId, out var cb) && cb is not null)
                     cb(window);
@@ -455,5 +563,31 @@ public sealed class WryApp : IDisposable
         }
         window?.OnWindowDestroyed();
         app.WindowDestroyed?.Invoke(app, new WindowDestroyedEventArgs(windowId, window));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void MenuEventBridge(nint idPtr, nint ctx)
+    {
+        if (ctx == 0 || idPtr == 0) return;
+        if (GCHandle.FromIntPtr(ctx).Target is not WryApp app) return;
+        var id = Marshal.PtrToStringUTF8(idPtr) ?? "";
+        var item = WryMenuItemBase.FindById(id);
+        item?.RaiseClicked();
+        app.MenuItemClicked?.Invoke(app, new MenuItemClickedEventArgs(id, item));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void AppDispatchBridge(nint ctx)
+    {
+        if (ctx == 0) return;
+        var handle = GCHandle.FromIntPtr(ctx);
+        try
+        {
+            (handle.Target as Action)?.Invoke();
+        }
+        finally
+        {
+            handle.Free();
+        }
     }
 }

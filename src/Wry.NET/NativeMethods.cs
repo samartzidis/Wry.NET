@@ -24,6 +24,9 @@ internal static partial class NativeMethods
     internal static partial void wry_app_on_exit_requested(nint app, nint callback, nint ctx);
 
     [LibraryImport(LibName)]
+    internal static partial void wry_app_on_exiting(nint app, nint callback, nint ctx);
+
+    [LibraryImport(LibName)]
     internal static partial void wry_app_on_window_created(nint app, nint callback, nint ctx);
 
     [LibraryImport(LibName)]
@@ -163,6 +166,9 @@ internal static partial class NativeMethods
         internal nint PageLoadHandlerCtx;
         internal nint DragDropHandler;
         internal nint DragDropHandlerCtx;
+
+        // Menu bar handle (wry_menu_new), 0 = none. Ignored on macOS.
+        internal ulong Menu;
     }
 
     /// <summary>

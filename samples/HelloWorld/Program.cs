@@ -13,6 +13,79 @@ class Program
         // Create app and window with options
         using var app = new WryApp();
         var iconPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+        var appIcon = File.Exists(iconPath) ? File.ReadAllBytes(iconPath) : null;
+
+        // --- Native menus ---
+        // app.Menu is the menu bar of every window on Windows/Linux, and the app menu bar on macOS.
+        // Clicks arrive on the main thread via each item's Clicked event and app.MenuItemClicked.
+        WryWindow? mainWindow = null;
+        var alwaysOnTop = new WryCheckMenuItem("Always on &top", accelerator: "CmdOrCtrl+Shift+T",
+            onClick: () => mainWindow?.Topmost = !mainWindow.Topmost);
+        var about = WryPredefinedMenuItem.About(null, new WryAboutMetadata
+        {
+            Name = "Wry.NET Sample",
+            Version = "1.0",
+            Comments = "Native API manual test harness",
+            Icon = appIcon,
+        });
+        // Icon items: an image of your own (any size; drawn at menu-icon size), or an OS icon
+        var windowInfo = new WryIconMenuItem("Window &info", onClick: () =>
+        {
+            if (mainWindow is null) return;
+            var (width, height) = mainWindow.Size;
+            mainWindow.EvalJs($"appendMessage('Window size: {width}x{height}')");
+        });
+        windowInfo.SetNativeIcon(WryNativeIcon.Info);
+        var menu = new WryMenu();
+        if (OperatingSystem.IsMacOS())
+        {
+            // macOS names the first submenu after the app
+            menu.Add(new WrySubmenu("Wry.NET")
+            {
+                about,
+                WryPredefinedMenuItem.Separator(),
+                WryPredefinedMenuItem.Hide(), WryPredefinedMenuItem.HideOthers(), WryPredefinedMenuItem.ShowAll(),
+                WryPredefinedMenuItem.Separator(),
+                WryPredefinedMenuItem.Quit(),
+            });
+        }
+        var file = new WrySubmenu("&File")
+        {
+            new WryIconMenuItem("Say &hello", appIcon, "CmdOrCtrl+Shift+H",
+                onClick: () => mainWindow?.EvalJs("appendMessage('Hello from the native menu!')")),
+            WryPredefinedMenuItem.Separator(),
+        };
+        if (OperatingSystem.IsMacOS())
+        {
+            file.Add(WryPredefinedMenuItem.CloseWindow());
+        }
+        else
+        {
+            // Own item rather than the predefined CloseWindow, which does nothing on Linux.
+            // The predefined Quit works like app.Exit() here (raises ExitRequested).
+            file.Add(new WryMenuItem("&Close window", onClick: () => mainWindow?.Close()));
+            file.Add(WryPredefinedMenuItem.Quit());
+        }
+        menu.Add(file);
+        menu.Add(new WrySubmenu("&Edit")
+        {
+            WryPredefinedMenuItem.Undo(), WryPredefinedMenuItem.Redo(),
+            WryPredefinedMenuItem.Separator(),
+            WryPredefinedMenuItem.Cut(), WryPredefinedMenuItem.Copy(), WryPredefinedMenuItem.Paste(),
+            WryPredefinedMenuItem.SelectAll(),
+        });
+        menu.Add(new WrySubmenu("&View") { alwaysOnTop, windowInfo });
+        if (!OperatingSystem.IsMacOS())
+            menu.Add(new WrySubmenu("&Help") { about });
+        app.Menu = menu;
+
+        var contextMenu = new WryMenu
+        {
+            new WryMenuItem("Context &action", id: "context-action"),
+            new WryCheckMenuItem("&Checkable", id: "context-check"),
+            WryPredefinedMenuItem.Separator(),
+            WryPredefinedMenuItem.Copy(), WryPredefinedMenuItem.Paste(),
+        };
         var options = new WryWindowCreateOptions
         {
             Title = "Wry.NET Sample",
@@ -179,6 +252,19 @@ class Program
                             </div>
                         </div>
 
+                        <div class="card">
+                            <h2>Native menus</h2>
+                            <div class="row">
+                                <div id="contextArea" style="flex:1; padding:1rem; border:1px dashed #555; border-radius:4px;"
+                                     oncontextmenu="event.preventDefault(); sendCmd({cmd:'contextMenu', x: event.clientX, y: event.clientY})">
+                                    Right-click here for a native context menu
+                                </div>
+                            </div>
+                            <div class="row">
+                                <button onclick="sendCmd({cmd:'toggleMenuBar'})">Hide/show menu bar (Windows/Linux)</button>
+                            </div>
+                        </div>
+
                         <div class="card" style="grid-column: 1 / -1;">
                             <h2>Live event readouts (Chunks 5-7)</h2>
                             <div class="row">
@@ -229,6 +315,7 @@ class Program
 
         app.CreateWindow(options: options, onCreated: window =>
         {
+            mainWindow = window;
             window.Center();
 
             var cursorGrabbed = false;
@@ -353,6 +440,16 @@ class Program
                         Log($"VisibleOnAllWorkspaces = {root.GetProperty("value").GetBoolean()} (no-op on Windows)");
                         break;
 
+                    case "contextMenu":
+                        // clientX/clientY are relative to the webview, which starts at the window's content origin
+                        window.ShowContextMenu(contextMenu, root.GetProperty("x").GetDouble(), root.GetProperty("y").GetDouble());
+                        break;
+
+                    case "toggleMenuBar":
+                        window.IsMenuVisible = !window.IsMenuVisible;
+                        Log($"IsMenuVisible = {window.IsMenuVisible}");
+                        break;
+
                     default:
                         return false;
                 }
@@ -383,6 +480,10 @@ class Program
             {
                 Console.WriteLine($"[Event] Focus: {e.Focused}");
             };
+
+            app.MenuItemClicked += (_, e) =>
+                Log($"MenuItemClicked: id={e.Id} text={e.Item?.Text}" +
+                    (e.Item is WryCheckMenuItem check ? $" checked={check.IsChecked}" : ""));
 
             // --- New window events (Chunk 5) ---
             window.ThemeChanged += (_, e) => Log($"ThemeChanged: {e.Theme}");

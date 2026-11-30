@@ -34,13 +34,94 @@ public sealed class WryWindow
         _pinnedProtocolHandles.AddRange(handles);
     }
 
-    internal WryWindow(WryApp app)
+    internal WryWindow(WryApp app, WryMenu? menu = null)
     {
         _app = app;
+        _ownMenu = menu;
         _gcHandle = GCHandle.Alloc(this);
     }
 
     internal void SetWindowId(nuint id) => _windowId = id;
+
+    // =======================================================================
+    // Menus
+    // =======================================================================
+
+    private WryMenu? _ownMenu;
+    private ulong _appliedMenu; // native handle attached to this window (main thread)
+
+    internal void SetInitialMenu(ulong handle) => _appliedMenu = handle;
+
+    /// <summary>
+    /// This window's own menu bar (Windows and Linux). Null means the window shows
+    /// <see cref="WryApp.Menu"/>, if any. Has no effect on macOS, where the menu bar belongs to the
+    /// app: use <see cref="WryApp.Menu"/> there. Set it at creation with <see cref="WryWindowCreateOptions.Menu"/>
+    /// to avoid the content area shrinking after the window appears.
+    /// </summary>
+    public WryMenu? Menu
+    {
+        get => _ownMenu;
+        set
+        {
+            _ownMenu = value;
+            RunOnMainThread(w => w.ApplyMenu());
+        }
+    }
+
+    /// <summary>Attach the menu this window should show (own menu, else the app menu). Main thread.</summary>
+    internal void ApplyMenu()
+    {
+        if (OperatingSystem.IsMacOS() || _nativePtr == 0) return;
+        var target = (_ownMenu ?? _app.Menu)?.Handle ?? 0;
+        if (target == _appliedMenu) return;
+        if (NativeMethods.wry_window_set_menu(_nativePtr, target))
+            _appliedMenu = target;
+    }
+
+    /// <summary>
+    /// Whether the window's menu bar is shown (Windows and Linux). Hiding keeps the menu attached.
+    /// Its accelerators keep working while it is hidden. False when the window
+    /// has no menu bar.
+    /// </summary>
+    public bool IsMenuVisible
+    {
+        get => NativeMethods.wry_window_is_menu_visible(_nativePtr);
+        set => RunOnMainThread(w => NativeMethods.wry_window_set_menu_visible(w._nativePtr, value));
+    }
+
+    /// <summary>Windows: set the menu bar's theme. Call it after a menu is attached. No effect on other platforms.</summary>
+    public void SetMenuTheme(WryMenuTheme theme)
+        => RunOnMainThread(w => NativeMethods.wry_window_set_menu_theme(w._nativePtr, (int)theme));
+
+    /// <summary>
+    /// Show <paramref name="menu"/> as a context menu at the mouse cursor. Clicks arrive through the
+    /// items' <see cref="WryMenuItemBase.Clicked"/> events and <see cref="WryApp.MenuItemClicked"/>.
+    /// </summary>
+    public void ShowContextMenu(WryMenu menu) => ShowContextMenuCore(menu, null);
+
+    /// <summary>
+    /// Show <paramref name="menu"/> as a context menu at (<paramref name="x"/>, <paramref name="y"/>),
+    /// in logical pixels from the top-left of the window's content area: the values of a page's
+    /// <c>contextmenu</c> event <c>clientX</c>/<c>clientY</c> (on Linux, offset by the height of a menu bar above the webview).
+    /// </summary>
+    public void ShowContextMenu(WryMenu menu, double x, double y) => ShowContextMenuCore(menu, (x, y));
+
+    /// <inheritdoc cref="ShowContextMenu(WryMenu)"/>
+    public void ShowContextMenu(WrySubmenu menu) => ShowContextMenuCore(menu, null);
+
+    /// <inheritdoc cref="ShowContextMenu(WryMenu, double, double)"/>
+    public void ShowContextMenu(WrySubmenu menu, double x, double y) => ShowContextMenuCore(menu, (x, y));
+
+    private void ShowContextMenuCore(WryMenuElement menu, (double X, double Y)? position)
+    {
+        ArgumentNullException.ThrowIfNull(menu);
+        var handle = menu.Handle;
+        ObjectDisposedException.ThrowIf(handle == 0, menu);
+        // Queued even on the main thread: the menu runs a nested message loop until it closes,
+        // which must not happen inside the caller's (possibly native) callback
+        Dispatch(w => NativeMethods.wry_window_show_context_menu(
+            w._nativePtr, handle, position.HasValue, position?.X ?? 0, position?.Y ?? 0));
+    }
 
     /// <summary>Populate callback function pointers and context on a config struct.</summary>
     internal static unsafe void PopulateCallbacks(ref NativeMethods.WryWindowConfigNative config, nint ctx)
