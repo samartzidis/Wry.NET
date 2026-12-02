@@ -51,3 +51,6 @@ yarn-debug.log*
 yarn-error.log*
 
 build/
+
+# Memento memory (a symlink in some setups: no trailing slash, or it is not matched)
+.memory

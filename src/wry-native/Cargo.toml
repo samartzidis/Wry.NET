@@ -1,6 +1,6 @@
 [package]
 name = "wry-native"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "Cross-platform webview C API built on wry + tao"
 license = "MIT"
@@ -19,9 +19,14 @@ http = "1"
 image = { version = "0.25", default-features = false, features = ["png", "ico", "jpeg", "bmp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Native menus. Must use the same gtk version as tao (0.19). "gtk3" (Linux backend) is muda 0.22's only default
+# feature; it is listed explicitly so a future default cannot slip in
+muda ={ version = "0.22", default-features = false, features = ["gtk3"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = "0.62"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Same version wry 0.58 uses (not an extra crate); for menu accelerators while the webview has focus
+webview2-com = "0.39"
 
 # Same gtk-rs version tao 0.38 already uses (not an extra crate); for the raw GTK handle getters
 [target.'cfg(target_os = "linux")'.dependencies]

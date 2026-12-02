@@ -8,7 +8,7 @@
     <RootNamespace>Wry.NET.Bridge.Generator</RootNamespace>
     <RollForward>Major</RollForward>
     <IsPackable>false</IsPackable>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

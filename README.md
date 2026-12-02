@@ -29,6 +29,7 @@ Its portability comes from wry and from .NET. Your .NET code is the same on ever
 - **Clean shutdown** — disposing the bridge cancels calls in flight and disposes your services
 - **Single-file publishing** — embed frontend assets into the executable and serve via custom URI scheme
 - **Cookie management** — get, set, and delete cookies via `WryWindow` (maps to `System.Net.Cookie`)
+- **Native menus** — menu bars, context menus and keyboard shortcuts, using the OS's own menus
 - **Zero-config build** — MSBuild `.targets` auto-imported via NuGet; `dotnet build` does everything
 - **Framework agnostic** — works with React, Vue, Svelte, Angular, or plain TypeScript
 
@@ -247,6 +248,44 @@ window.SetIconFromFile("icon.png");
 ```
 
 Platform support: **Windows** (title bar \+ taskbar) and **Linux** (title bar). macOS uses the `.app` bundle icon.
+
+## Menus
+
+Build a menu from submenus and items, then set it as the application menu. Clicks are raised on the main thread:
+
+```csharp
+var menu = new WryMenu
+{
+    new WrySubmenu("&File")
+    {
+        new WryMenuItem("&Open…", "CmdOrCtrl+O", onClick: () => Console.WriteLine("Open")),
+        new WryCheckMenuItem("&Word wrap", isChecked: true),
+        WryPredefinedMenuItem.Separator(),
+        new WryMenuItem("E&xit", onClick: () => app.Exit()),
+    },
+    new WrySubmenu("&Edit")
+    {
+        WryPredefinedMenuItem.Cut(), WryPredefinedMenuItem.Copy(), WryPredefinedMenuItem.Paste(),
+    },
+};
+app.Menu = menu;                                                     // before or after Run()
+app.MenuItemClicked += (_, e) => Console.WriteLine($"Clicked {e.Id}");
+window.ShowContextMenu(contextMenu, x, y);                           // e.g. from a page's contextmenu event
+```
+
+On Windows and Linux, `app.Menu` is the menu bar of every window, and `WryWindow.Menu` (or `WryWindowCreateOptions.Menu`) gives a window its own. On macOS there is one menu bar for the whole app: `app.Menu`, whose first submenu becomes the application menu. macOS routes Cmd+C / Cmd+V through the menu bar, so include an Edit submenu with the predefined clipboard items. Shortcuts use `CmdOrCtrl` for Cmd on macOS and Ctrl elsewhere. Predefined items are implemented by the OS and vary by platform; on Linux only the edit items, Quit and About work. The predefined Quit raises `ExitRequested` like `app.Exit()` on Windows and Linux; on macOS it is the system Quit, which cannot be cancelled and ends the process right after `app.Exiting`, so `Run()` does not return there. Put cleanup that must always run in `app.Exiting`.
+
+The predefined window items (Minimize, Maximize, Fullscreen, Hide, CloseWindow) do nothing on Linux, and Fullscreen works only on macOS. Where they don't work, use your own items that call the window directly. This also lets you choose the behaviour, such as whether Maximize toggles:
+
+```csharp
+new WrySubmenu("&Window")
+{
+    new WryMenuItem("Mi&nimize", "CmdOrCtrl+M", onClick: () => window.Minimized = true),
+    new WryMenuItem("&Maximize", onClick: () => window.Maximized = !window.Maximized),
+    new WryMenuItem("&Full screen", "F11", onClick: () => window.Fullscreen = !window.Fullscreen),
+    new WryMenuItem("&Close window", onClick: () => window.Close()),
+}
+```
 
 ## Configuration
 

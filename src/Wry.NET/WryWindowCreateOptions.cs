@@ -33,6 +33,12 @@ public sealed class WryWindowCreateOptions
     /// <summary>Enable default context menus (e.g. right-click). Default true. Windows only.</summary>
     public bool DefaultContextMenus { get; set; } = true;
 
+    /// <summary>
+    /// The window's own menu bar (Windows and Linux); null shows <see cref="WryApp.Menu"/>, if any.
+    /// Ignored on macOS, where the menu bar belongs to the app. See <see cref="WryWindow.Menu"/>.
+    /// </summary>
+    public WryMenu? Menu { get; set; }
+
     /// <summary>Path to window icon image file (PNG, ICO, JPEG, BMP, GIF). Windows and Linux only; macOS uses .app bundle icon.</summary>
     public string? IconPath { get; set; }
 

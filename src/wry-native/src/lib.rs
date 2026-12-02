@@ -25,6 +25,8 @@ macro_rules! log_err {
     };
 }
 
+mod menu;
+
 use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{ElementState, Event, MouseButton, MouseScrollDelta, StartCause, TouchPhase, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
@@ -153,7 +155,7 @@ type WindowCreatedCallback = extern "C" fn(*mut c_void, usize, *mut WryWindow);
 type WindowCreationErrorCallback = extern "C" fn(*mut c_void, usize, *const c_char);
 
 /// Window destroyed callback: fn(ctx: *mut c_void, window_id: usize)
-/// Called when a window has been destroyed (platform Destroyed event - e.g. user closed or OS destroyed with owner).
+/// Called once when a window has closed, however it closed (see remove_window); the window pointer is still valid during the call.
 type WindowDestroyedCallback = extern "C" fn(*mut c_void, usize);
 
 /// Monitor enumeration callback:
@@ -187,6 +189,62 @@ type EvalResultCallback = extern "C" fn(*const c_char, *mut c_void);
 type DragDropCallback =
     extern "C" fn(c_int, *const *const c_char, c_int, c_int, c_int, *mut c_void) -> bool;
 
+/// Menu event callback: fn(id: *const c_char, ctx: *mut c_void)
+/// `id` is the clicked item's string ID (UTF-8), valid only during the call.
+type MenuEventCallback = extern "C" fn(*const c_char, *mut c_void);
+
+/// App-level dispatch callback: fn(ctx: *mut c_void)
+type AppDispatchCallback = extern "C" fn(*mut c_void);
+
+/// App exiting callback: fn(ctx: *mut c_void). Fired once, when the event loop ends.
+type AppExitingCallback = extern "C" fn(*mut c_void);
+
+/// Ask the exit-requested callback whether to exit (programmatic request with `code`), and stop
+/// the event loop if it allows. Shared by `wry_app_exit` and the Quit menu item.
+fn request_exit(
+    handler: Option<(ExitRequestedCallback, usize)>,
+    code: c_int,
+    control_flow: &mut ControlFlow,
+) {
+    let allow = handler.is_none_or(|(cb, ctx)| cb(true, code, ctx as *mut c_void));
+    if allow {
+        *control_flow = ControlFlow::Exit;
+    }
+}
+
+/// Windows the event loop owns, by tao id. Boxed so each WryWindow keeps its address while the
+/// map grows: C# holds a raw pointer to it from creation until the destroyed callback.
+type LiveWindows = HashMap<WindowId, Box<WryWindow>>;
+
+/// Remove a window that is closed or closing: raise the destroyed callback while its WryWindow is
+/// still valid, drop it (destroying the native window, if any is left), then ask to exit if it was
+/// the last one. Every way a window leaves `live_windows` goes through here, so the callback fires
+/// exactly once however it closed: the title-bar X, `wry_window_close` (directly or in a dispatch),
+/// or the OS destroying it (e.g. with its owner). A platform Destroyed event arriving afterwards
+/// finds nothing and does nothing.
+fn remove_window(
+    live_windows: &mut LiveWindows,
+    id_to_window_id: &mut HashMap<usize, WindowId>,
+    window_id: WindowId,
+    destroyed_handler: Option<(WindowDestroyedCallback, usize)>,
+    exit_requested_handler: Option<(ExitRequestedCallback, usize)>,
+    control_flow: &mut ControlFlow,
+) {
+    let Some(our_id) = live_windows.get(&window_id).map(|w| w.id) else { return };
+    if let Some((cb, ctx)) = destroyed_handler {
+        cb(ctx as *mut c_void, our_id);
+    }
+    id_to_window_id.remove(&our_id);
+    live_windows.remove(&window_id);
+    if live_windows.is_empty() {
+        // All windows closed: not a programmatic request, so no exit code
+        let allow = exit_requested_handler.is_none_or(|(cb, ctx)| cb(false, 0, ctx as *mut c_void));
+        if allow {
+            *control_flow = ControlFlow::Exit;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // UserEvent -- messages sent to the event loop from any thread
 // ---------------------------------------------------------------------------
@@ -206,6 +264,15 @@ pub(crate) enum UserEvent {
     CreateWindowWithConfig {
         id: usize,
         payload: Box<WindowCreatePayload>,
+    },
+    /// A menu item was clicked (posted by muda's event handler, see menu.rs).
+    MenuEvent {
+        id: String,
+    },
+    /// Execute a C callback on the event loop thread, not tied to a window.
+    AppDispatch {
+        callback: AppDispatchCallback,
+        ctx: usize,
     },
 }
 
@@ -345,6 +412,8 @@ pub struct WryWindowConfig {
     pub page_load_handler_ctx: *mut c_void,
     pub drag_drop_handler: Option<DragDropCallback>,
     pub drag_drop_handler_ctx: *mut c_void,
+    /// Menu bar handle from wry_menu_new (0 = none). Windows and Linux only; ignored on macOS.
+    pub menu: u64,
 }
 
 /// Build a WindowCreatePayload from FFI config. Safe if config is valid; uses defaults for null/zero.
@@ -539,6 +608,7 @@ fn payload_from_config(config: *const WryWindowConfig) -> WindowCreatePayload {
     if let Some(cb) = c.drag_drop_handler {
         payload.drag_drop_handler = Some((cb, c.drag_drop_handler_ctx as usize));
     }
+    payload.menu = c.menu;
     payload
 }
 
@@ -652,6 +722,7 @@ pub(crate) struct WindowCreatePayload {
     pub navigation_handler: Option<(NavigationCallback, usize)>,
     pub page_load_handler: Option<(PageLoadCallback, usize)>,
     pub drag_drop_handler: Option<(DragDropCallback, usize)>,
+    pub menu: u64,
 }
 
 impl Default for WindowCreatePayload {
@@ -730,6 +801,7 @@ impl Default for WindowCreatePayload {
             navigation_handler: None,
             page_load_handler: None,
             drag_drop_handler: None,
+            menu: 0,
         }
     }
 }
@@ -767,6 +839,14 @@ pub struct WryWindow {
     webview: Option<WebView>,
     web_context: Option<WebContext>,
     window_id: Option<WindowId>,
+    /// The menu bar attached to this window (Windows/Linux), see menu.rs.
+    menu: Option<menu::AttachedMenu>,
+}
+
+impl Drop for WryWindow {
+    fn drop(&mut self) {
+        menu::detach_from_window(self);
+    }
 }
 
 // Safety: WryWindow is only sent to the main thread when it is pending (window and webview are None).
@@ -796,6 +876,7 @@ impl WryWindow {
             webview: None,
             web_context: None,
             window_id: None,
+            menu: None,
         }
     }
 
@@ -888,6 +969,22 @@ impl WryWindow {
         }
 
         let window = wb.build(event_loop).map_err(|e| e.to_string())?;
+
+        // Menu bar before the webview: on Windows the webview then sizes to the smaller client
+        // area, and on Linux the bar lands above the webview in the GTK box. macOS has no window menus.
+        #[cfg(not(target_os = "macos"))]
+        let attached_menu = match menu::lookup_menu(payload.menu) {
+            Some(m) => match menu::attach(&window, &m) {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    eprintln!("[wry-native] attach menu at creation failed: {e}");
+                    None
+                }
+            },
+            None => None,
+        };
+        #[cfg(target_os = "macos")]
+        let attached_menu: Option<menu::AttachedMenu> = None;
 
         if let Some(ref dir) = payload.data_directory {
             self.web_context = Some(WebContext::new(Some(std::path::PathBuf::from(dir))));
@@ -1100,6 +1197,12 @@ impl WryWindow {
         let webview = wvb.build(&window);
         let webview = webview.map_err(|e| e.to_string())?;
 
+        #[cfg(target_os = "windows")]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            menu::hook_webview_accelerators(&webview, window.hwnd() as isize);
+        }
+
         // Apply zoom if not default
         if (payload.zoom - 1.0).abs() > f64::EPSILON {
             log_err!(webview.zoom(payload.zoom), "zoom (init)");
@@ -1108,6 +1211,7 @@ impl WryWindow {
         self.window_id = Some(window.id());
         self.window = Some(window);
         self.webview = Some(webview);
+        self.menu = attached_menu;
         self.close_handler = payload.close_handler;
         self.resize_handler = payload.resize_handler;
         self.move_handler = payload.move_handler;
@@ -1150,6 +1254,8 @@ pub struct WryApp {
     /// Called when dynamic window creation fails (async path only).
     window_creation_error_handler: Option<(WindowCreationErrorCallback, usize)>,
     window_destroyed_handler: Option<(WindowDestroyedCallback, usize)>,
+    menu_event_handler: Option<(MenuEventCallback, usize)>,
+    exiting_handler: Option<(AppExitingCallback, usize)>,
 }
 
 // Safety: WryApp is only accessed from the main thread. The proxy field is
@@ -1185,8 +1291,17 @@ pub(crate) unsafe fn c_str_to_string(s: *const c_char) -> String {
 /// Create a new application. Returns an opaque handle.
 #[no_mangle]
 pub extern "C" fn wry_app_new() -> *mut WryApp {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let mut builder = EventLoopBuilder::<UserEvent>::with_user_event();
+    // Menu accelerators: Windows only delivers them if the message loop translates key presses.
+    // The hook can only be set here, before the event loop is built.
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::EventLoopBuilderExtWindows;
+        builder.with_msg_hook(menu::translate_accelerator);
+    }
+    let event_loop = builder.build();
     let proxy = event_loop.create_proxy();
+    menu::install_event_handler(proxy.clone());
     let app = WryApp {
         event_loop: Some(event_loop),
         proxy,
@@ -1198,6 +1313,8 @@ pub extern "C" fn wry_app_new() -> *mut WryApp {
         window_created_handler: None,
         window_creation_error_handler: None,
         window_destroyed_handler: None,
+        menu_event_handler: None,
+        exiting_handler: None,
     };
     Box::into_raw(Box::new(app))
 }
@@ -1218,7 +1335,7 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
 
     let mut pending_windows: Vec<WryWindow> = app.windows.drain().map(|(_, w)| w).collect();
     let mut pending_payloads: HashMap<usize, WindowCreatePayload> = app.payloads.drain().collect();
-    let mut live_windows: HashMap<WindowId, WryWindow> = HashMap::new();
+    let mut live_windows: LiveWindows = HashMap::new();
     let mut id_to_window_id: HashMap<usize, WindowId> = HashMap::new();
 
     // Exit-requested callback (fired when all windows are closed).
@@ -1226,6 +1343,8 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
     let window_created_handler = app.window_created_handler.take();
     let window_creation_error_handler = app.window_creation_error_handler.take();
     let window_destroyed_handler = app.window_destroyed_handler.take();
+    let menu_event_handler = app.menu_event_handler.take();
+    let exiting_handler = app.exiting_handler.take();
 
     let run_started = app.run_started.clone();
 
@@ -1255,10 +1374,10 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                             if let Some(wid) = win.window_id {
                                 let our_id = win.id;
                                 id_to_window_id.insert(our_id, wid);
-                                live_windows.insert(wid, win);
+                                live_windows.insert(wid, Box::new(win));
                                 if let Some((cb, ctx)) = window_created_handler.as_ref() {
                                     if let Some(win_ref) = live_windows.get_mut(&wid) {
-                                        cb(*ctx as *mut c_void, our_id, win_ref as *mut WryWindow);
+                                        cb(*ctx as *mut c_void, our_id, &mut **win_ref as *mut WryWindow);
                                     }
                                 }
                             }
@@ -1289,41 +1408,28 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                                 true
                             };
                             if allow {
-                                let our_id = win.id;
-                                id_to_window_id.remove(&our_id);
-                                live_windows.remove(&window_id);
-                                if live_windows.is_empty() {
-                                    let should_exit = if let Some((cb, ctx)) = exit_requested_handler {
-                                        cb(false, 0, ctx as *mut c_void)
-                                    } else {
-                                        true
-                                    };
-                                    if should_exit {
-                                        *control_flow = ControlFlow::Exit;
-                                    }
-                                }
+                                remove_window(
+                                    &mut live_windows,
+                                    &mut id_to_window_id,
+                                    window_id,
+                                    window_destroyed_handler,
+                                    exit_requested_handler,
+                                    control_flow,
+                                );
                             }
                         }
                         WindowEvent::Destroyed => {
-                            // Window was destroyed (e.g. by OS when owner closed). Notify C#, then remove from state like Tauri.
-                            let our_id = live_windows.get(&window_id).map(|w| w.id);
-                            if let Some(oid) = our_id {
-                                if let Some((cb, ctx)) = window_destroyed_handler.as_ref() {
-                                    cb(*ctx as *mut c_void, oid);
-                                }
-                                id_to_window_id.remove(&oid);
-                                live_windows.remove(&window_id);
-                                if live_windows.is_empty() {
-                                    let should_exit = if let Some((cb, ctx)) = exit_requested_handler {
-                                        cb(false, 0, ctx as *mut c_void)
-                                    } else {
-                                        true
-                                    };
-                                    if should_exit {
-                                        *control_flow = ControlFlow::Exit;
-                                    }
-                                }
-                            }
+                            // Destroyed without going through remove_window first: wry_window_close
+                            // called outside a dispatch for this window, or the OS destroyed it
+                            // (e.g. with its owner)
+                            remove_window(
+                                &mut live_windows,
+                                &mut id_to_window_id,
+                                window_id,
+                                window_destroyed_handler,
+                                exit_requested_handler,
+                                control_flow,
+                            );
                         }
                         WindowEvent::Resized(size) => {
                             if let Some((cb, ctx)) = win.resize_handler {
@@ -1448,42 +1554,30 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                     callback,
                     ctx,
                 } => {
-                    let mut destroyed_wid = None;
-                    if let Some(wid) = id_to_window_id.get(&our_id).copied() {
-                        if let Some(win) = live_windows.get_mut(&wid) {
-                            let win_ptr = win as *mut WryWindow;
-                            callback(win_ptr, ctx as *mut c_void);
-                            // If the callback destroyed the window (e.g. wry_window_close),
-                            // clean up live_windows so the exit check works.
-                            if win.window.is_none() {
-                                destroyed_wid = Some(wid);
-                            }
-                        }
-                    }
-                    if let Some(wid) = destroyed_wid {
-                        live_windows.remove(&wid);
-                        if live_windows.is_empty() {
-                            let should_exit = if let Some((cb, ctx)) = exit_requested_handler {
-                                cb(false, 0, ctx as *mut c_void)
-                            } else {
-                                true
-                            };
-                            if should_exit {
-                                *control_flow = ControlFlow::Exit;
-                            }
-                        }
+                    let wid = id_to_window_id.get(&our_id).copied();
+                    // Always called, so the caller can free what ctx holds: with a null window
+                    // pointer once the window has closed
+                    let win_ptr: *mut WryWindow = match wid.and_then(|wid| live_windows.get_mut(&wid)) {
+                        Some(win) => &mut **win,
+                        None => std::ptr::null_mut(),
+                    };
+                    callback(win_ptr, ctx as *mut c_void);
+                    // The callback closed the window (wry_window_close): remove it now, so C# hears
+                    // of it and the exit check runs
+                    if let Some(wid) = wid.filter(|wid| live_windows.get(wid).is_some_and(|w| w.window.is_none())) {
+                        remove_window(
+                            &mut live_windows,
+                            &mut id_to_window_id,
+                            wid,
+                            window_destroyed_handler,
+                            exit_requested_handler,
+                            control_flow,
+                        );
                     }
                 }
 
                 UserEvent::RequestExit { code } => {
-                    let should_exit = if let Some((cb, ctx)) = exit_requested_handler {
-                        cb(true, code, ctx as *mut c_void)
-                    } else {
-                        true
-                    };
-                    if should_exit {
-                        *control_flow = ControlFlow::Exit;
-                    }
+                    request_exit(exit_requested_handler, code, control_flow);
                 }
 
                 UserEvent::CreateWindowWithConfig {
@@ -1503,10 +1597,10 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                         Ok(()) => {
                             if let Some(wid) = win.window_id {
                                 id_to_window_id.insert(our_id, wid);
-                                live_windows.insert(wid, win);
+                                live_windows.insert(wid, Box::new(win));
                                 if let Some((cb, ctx)) = window_created_handler.as_ref() {
                                     if let Some(win_ref) = live_windows.get_mut(&wid) {
-                                        cb(*ctx as *mut c_void, our_id, win_ref as *mut WryWindow);
+                                        cb(*ctx as *mut c_void, our_id, &mut **win_ref as *mut WryWindow);
                                     }
                                 }
                             }
@@ -1520,7 +1614,33 @@ pub extern "C" fn wry_app_run(app: *mut WryApp) {
                         }
                     }
                 }
+
+                UserEvent::MenuEvent { id } => {
+                    // Our stand-in for the predefined Quit item (see menu::is_quit_item): exit the
+                    // way wry_app_exit does, so ExitRequested fires and can cancel. Like muda's
+                    // predefined items, it reports no click.
+                    if menu::is_quit_item(&id) {
+                        request_exit(exit_requested_handler, 0, control_flow);
+                    } else if let Some((cb, ctx)) = menu_event_handler {
+                        if let Ok(c_id) = CString::new(id) {
+                            cb(c_id.as_ptr(), ctx as *mut c_void);
+                        }
+                    }
+                }
+
+                UserEvent::AppDispatch { callback, ctx } => {
+                    callback(ctx as *mut c_void);
+                }
             },
+
+            // The last event of every run, however it ends. On macOS, quitting through the system
+            // (Cmd+Q / the Quit item, Dock, logout) ends the process right after this event, so
+            // wry_app_run never returns there and this is the app's only chance to clean up.
+            Event::LoopDestroyed => {
+                if let Some((cb, ctx)) = exiting_handler {
+                    cb(ctx as *mut c_void);
+                }
+            }
 
             _ => {}
         }
@@ -1583,6 +1703,40 @@ pub extern "C" fn wry_app_on_window_destroyed(
     app.window_destroyed_handler = Some((callback, ctx as usize));
 }
 
+/// Register a callback that fires on the main thread when a menu item is clicked or its
+/// accelerator pressed. Signature: fn(id: *const c_char, ctx: *mut c_void); `id` is the item's
+/// string ID (see wry_menu_get_id). Must be called before `wry_app_run`.
+#[no_mangle]
+pub extern "C" fn wry_app_on_menu_event(
+    app: *mut WryApp,
+    callback: MenuEventCallback,
+    ctx: *mut c_void,
+) {
+    if app.is_null() { return; }
+    let app = unsafe { &mut *app };
+    app.menu_event_handler = Some((callback, ctx as usize));
+}
+
+/// Register a callback that fires once on the main thread when the event loop ends, however it
+/// ends (all windows closed, wry_app_exit, the Quit menu item, or the OS quitting the app). It
+/// cannot cancel. On macOS a system quit ends the process right after it, so wry_app_run does not
+/// return. Signature: fn(ctx: *mut c_void). Must be called before `wry_app_run`.
+#[no_mangle]
+pub extern "C" fn wry_app_on_exiting(app: *mut WryApp, callback: AppExitingCallback, ctx: *mut c_void) {
+    if app.is_null() { return; }
+    let app = unsafe { &mut *app };
+    app.exiting_handler = Some((callback, ctx as usize));
+}
+
+/// Run a callback on the event loop (main) thread, not tied to any window. Safe to call from
+/// any thread; callbacks posted before `wry_app_run` run once the loop starts.
+#[no_mangle]
+pub extern "C" fn wry_app_dispatch(app: *mut WryApp, callback: AppDispatchCallback, ctx: *mut c_void) {
+    if app.is_null() { return; }
+    let app = unsafe { &*app };
+    log_err!(app.proxy.send_event(UserEvent::AppDispatch { callback, ctx: ctx as usize }), "app dispatch");
+}
+
 /// Request the application to exit with the given exit code.
 /// This fires the exit-requested callback (if registered) with has_code=true.
 /// If the callback allows exit (or none is registered), the event loop exits.
@@ -1598,6 +1752,7 @@ pub extern "C" fn wry_app_exit(app: *mut WryApp, code: c_int) {
 #[no_mangle]
 pub extern "C" fn wry_app_destroy(app: *mut WryApp) {
     if !app.is_null() {
+        menu::remove_event_handler();
         unsafe {
             drop(Box::from_raw(app));
         }
@@ -1777,15 +1932,16 @@ pub extern "C" fn wry_protocol_respond(
 // Window close (post-run: use *mut WryWindow)
 // ---------------------------------------------------------------------------
 
-/// Request the window to close. If a close callback is set, it will be invoked
-/// first. This must be called from the main thread or via dispatch.
+/// Close the window now (no close-requested callback, so it cannot be cancelled). The event loop
+/// then removes it and raises the destroyed callback. Main thread only (directly or via dispatch).
 #[no_mangle]
 pub extern "C" fn wry_window_close(win: *mut WryWindow) {
     if win.is_null() {
         return;
     }
     let win = unsafe { &mut *win };
-    // Trigger a close by destroying the webview and window
+    // Detach the menu while the window still exists, then trigger a close by destroying the webview and window
+    menu::detach_from_window(win);
     win.webview.take();
     win.window.take();
 }
@@ -3309,26 +3465,31 @@ pub extern "C" fn wry_window_get_webview2_webview(win: *mut WryWindow) -> *mut c
 
 /// Dispatch a callback to run on the event loop (main) thread. This is safe
 /// to call from any thread. The callback will receive the WryWindow pointer
-/// and the context pointer.
+/// (null if the window has closed by then) and the context pointer.
 ///
 /// `app` is the application handle. `window_id` is the window's numeric ID
 /// returned by `wry_window_create`.
+///
+/// Returns false if the callback could not be queued (the event loop has ended): it will then
+/// never be called, so the caller must free what `ctx` holds itself.
 #[no_mangle]
 pub extern "C" fn wry_window_dispatch(
     app: *mut WryApp,
     window_id: usize,
     callback: DispatchCallback,
     ctx: *mut c_void,
-) {
+) -> bool {
     if app.is_null() {
-        return;
+        return false;
     }
     let app = unsafe { &*app };
-    log_err!(app.proxy.send_event(UserEvent::Dispatch {
-        window_id,
-        callback,
-        ctx: ctx as usize,
-    }), "dispatch");
+    app.proxy
+        .send_event(UserEvent::Dispatch {
+            window_id,
+            callback,
+            ctx: ctx as usize,
+        })
+        .is_ok()
 }
 
 // ---------------------------------------------------------------------------

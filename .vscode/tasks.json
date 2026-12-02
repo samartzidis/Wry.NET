@@ -120,31 +120,6 @@
       "detail": "Run HelloWorld sample"
     },
     {
-      "label": "build:TrayApp",
-      "type": "process",
-      "command": "dotnet",
-      "args": [
-        "build",
-        "${workspaceFolder}/samples/TrayApp/TrayApp.csproj",
-        "/property:GenerateFullPaths=true",
-        "/consoleloggerparameters:NoSummary;ForceNoAlign"
-      ],
-      "problemMatcher": "$msCompile",
-      "detail": "Build TrayApp sample (tray-only, Wry.NET)"
-    },
-    {
-      "label": "run:TrayApp",
-      "type": "process",
-      "command": "dotnet",
-      "args": [
-        "run",
-        "--project",
-        "${workspaceFolder}/samples/TrayApp/TrayApp.csproj"
-      ],
-      "problemMatcher": "$msCompile",
-      "detail": "Run TrayApp sample (tray icon with Quit)"
-    },
-    {
       "label": "build:BridgeApp",
       "type": "process",
       "command": "dotnet",
