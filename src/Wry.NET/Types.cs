@@ -273,13 +273,13 @@ public sealed class ExitRequestedEventArgs : EventArgs
 }
 
 /// <summary>
-/// Event args raised when a window has been destroyed (platform Destroyed event).
+/// Event args raised when a window has closed (see <see cref="WryWindow.WindowDestroyed"/>).
 /// </summary>
 public sealed class WindowDestroyedEventArgs : EventArgs
 {
     /// <summary>Window id that was destroyed.</summary>
     public nuint WindowId { get; }
-    /// <summary>The window that was destroyed, if found in the app's Windows collection.</summary>
+    /// <summary>The window that closed (no longer in <see cref="WryApp.Windows"/>).</summary>
     public WryWindow? Window { get; }
 
     internal WindowDestroyedEventArgs(nuint windowId, WryWindow? window)

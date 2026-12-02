@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -15,7 +16,7 @@ public sealed class WryWindow
     private readonly WryApp _app;
     private nuint _windowId;
     private nint _nativePtr; // set once the window is materialized in the event loop
-    private GCHandle _gcHandle;
+    private readonly nint _callbackContext;
     private List<GCHandle>? _pinnedProtocolHandles; // keeps protocol handler delegates alive when set at create time
     private bool _preventOverflow;
     private (int Left, int Top, int Right, int Bottom) _preventOverflowMargin;
@@ -34,11 +35,20 @@ public sealed class WryWindow
         _pinnedProtocolHandles.AddRange(handles);
     }
 
+    /// <summary>
+    /// Windows that native callbacks can reach, by their callback context. The context is a key into
+    /// this map, not a GCHandle: a callback that arrives after its window was unregistered (it has
+    /// closed) finds nothing and does nothing, instead of reading a freed handle.
+    /// </summary>
+    private static readonly ConcurrentDictionary<nint, WryWindow> s_registered = new();
+    private static long s_lastCallbackContext;
+
     internal WryWindow(WryApp app, WryMenu? menu = null)
     {
         _app = app;
         _ownMenu = menu;
-        _gcHandle = GCHandle.Alloc(this);
+        _callbackContext = (nint)Interlocked.Increment(ref s_lastCallbackContext);
+        s_registered[_callbackContext] = this;
     }
 
     internal void SetWindowId(nuint id) => _windowId = id;
@@ -183,7 +193,8 @@ public sealed class WryWindow
         config.DragDropHandlerCtx = ctx;
     }
 
-    internal nint GCHandlePtr => GCHandle.ToIntPtr(_gcHandle);
+    /// <summary>The ctx native callbacks pass back for this window (see <see cref="Recover"/>).</summary>
+    internal nint CallbackContext => _callbackContext;
 
     /// <summary>The native WryWindow pointer (valid when live, 0 otherwise).</summary>
     internal nint NativePtr => _nativePtr;
@@ -265,7 +276,10 @@ public sealed class WryWindow
     public event EventHandler<DragDropEventArgs>? DragDrop;
 
     /// <summary>
-    /// Raised when this window has been destroyed (platform Destroyed event - e.g. user closed it or OS destroyed it with its owner).
+    /// Raised once, on the main thread, when this window has closed, however it closed: the title-bar
+    /// close button (when <see cref="CloseRequested"/> allows it), <see cref="Close"/> from any thread,
+    /// or the OS destroying it (e.g. with its owner). After this, the window's methods and properties
+    /// do nothing and return defaults.
     /// </summary>
     public event EventHandler<EventArgs>? WindowDestroyed;
 
@@ -812,7 +826,10 @@ public sealed class WryWindow
         return cookies;
     }
 
-    /// <summary>Request the window to close.</summary>
+    /// <summary>
+    /// Close the window now. Does not raise <see cref="CloseRequested"/> (that is for the user's close
+    /// button), so it cannot be cancelled; raises <see cref="WindowDestroyed"/>.
+    /// </summary>
     public void Close()
     {
         RunOnMainThread(w => NativeMethods.wry_window_close(w._nativePtr));
@@ -1035,26 +1052,26 @@ public sealed class WryWindow
     /// Safe to call from any thread. Use this to avoid re-entrancy when calling from
     /// within a native callback.
     /// </summary>
+    /// <remarks>
+    /// If the window has closed by the time the action runs, it still runs (so code waiting on it
+    /// is not left hanging), and the window's members do nothing. If the event loop has ended
+    /// (<see cref="WryApp.Run"/> has returned), the action is dropped.
+    /// </remarks>
     public unsafe void Dispatch(Action<WryWindow> action)
     {
         var captured = (Window: this, Action: action);
         var handle = GCHandle.Alloc(captured);
         delegate* unmanaged[Cdecl]<nint, nint, void> fp = &DispatchBridge;
-        NativeMethods.wry_window_dispatch(_app.Handle, _windowId, (nint)fp, GCHandle.ToIntPtr(handle));
+        // Not queued: DispatchBridge will never run to free the handle
+        if (!NativeMethods.wry_window_dispatch(_app.Handle, _windowId, (nint)fp, GCHandle.ToIntPtr(handle)))
+            handle.Free();
     }
 
     // =======================================================================
-    // Internal: pointer capture
+    // Internal: lifetime
     // =======================================================================
 
-    /// <summary>Queue a dispatch to capture the native WryWindow pointer after Init.</summary>
-    internal unsafe void QueuePointerCapture()
-    {
-        delegate* unmanaged[Cdecl]<nint, nint, void> fp = &PointerCaptureBridge;
-        NativeMethods.wry_window_dispatch(_app.Handle, _windowId, (nint)fp, GCHandlePtr);
-    }
-
-    /// <summary>Called when the window is materialized (by native window_created callback or pointer capture).</summary>
+    /// <summary>Called when the window is materialized (by the native window_created callback).</summary>
     internal void SetNativePtr(nint ptr)
     {
         _nativePtr = ptr;
@@ -1066,36 +1083,27 @@ public sealed class WryWindow
         _nativePtr = 0;
     }
 
-    internal void OnWindowDestroyed()
-    {
-        WindowDestroyed?.Invoke(this, EventArgs.Empty);
-    }
+    /// <summary>Raise <see cref="WindowDestroyed"/>. WryApp has already called <see cref="Unregister"/>.</summary>
+    internal void OnWindowDestroyed() => WindowDestroyed?.Invoke(this, EventArgs.Empty);
 
-    /// <summary>Free the GCHandle. Called by WryApp.Dispose().</summary>
-    internal void Cleanup()
+    /// <summary>
+    /// Stop native callbacks from reaching this window. Called by WryApp once the window has closed
+    /// or failed to be created, and on Dispose().
+    /// </summary>
+    internal void Unregister()
     {
+        // The native window is freed right after it closes: forget the pointer, so later calls on
+        // this object do nothing instead of touching freed memory
         _nativePtr = 0;
-        if (_gcHandle.IsAllocated)
-            _gcHandle.Free();
+        s_registered.TryRemove(_callbackContext, out _);
     }
 
     // =======================================================================
     // Static unmanaged callback bridges
     // =======================================================================
 
-    private static WryWindow? Recover(nint ctx)
-    {
-        if (ctx == 0) return null;
-        var handle = GCHandle.FromIntPtr(ctx);
-        return handle.Target as WryWindow;
-    }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static void PointerCaptureBridge(nint winPtr, nint ctx)
-    {
-        if (Recover(ctx) is { } win)
-            win._nativePtr = winPtr;
-    }
+    /// <summary>The window a native callback is for, or null if it has been unregistered.</summary>
+    private static WryWindow? Recover(nint ctx) => s_registered.TryGetValue(ctx, out var window) ? window : null;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void IpcBridge(nint message, nint url, nint ctx)
@@ -1232,7 +1240,8 @@ public sealed class WryWindow
         {
             if (handle.Target is (WryWindow window, Action<WryWindow> action))
             {
-                // Ensure the native pointer is set (it should be from PointerCapture).
+                // Ensure the native pointer is set (it should be, from window_created). Null once the
+                // window has closed: the action still runs, on an inert window.
                 if (window._nativePtr == 0)
                     window._nativePtr = winPtr;
                 action.Invoke(window);

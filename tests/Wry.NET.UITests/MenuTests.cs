@@ -72,7 +72,7 @@ internal static class MenuTests
         };
     }
 
-    /// <summary>Test thread, while Run() runs. Ends the app through the predefined Quit item.</summary>
+    /// <summary>Test thread, while Run() runs: everything but Quit (see <see cref="EndWithQuit"/>).</summary>
     public static void WhileRunning(WryApp app, WryWindow window)
     {
         var loaded = NextIpc("loaded", 15000);
@@ -208,13 +208,19 @@ internal static class MenuTests
         lock (Closed) Closed.Add(w2);
         w2.Close();
         Thread.Sleep(500);
+    }
 
+    /// <summary>Test thread, last: ends the app through the predefined Quit item.</summary>
+    public static void EndWithQuit(WryWindow window)
+    {
         // ---- Predefined Quit: raises ExitRequested (cancellable), then exits ----
         while (ExitCodes.TryTake(out _)) { }
         DrainClicks();
         _cancelNextExit = true;
         ChooseQuit(window);
         Check(ExitCodes.TryTake(out var code1, 3000) && code1 == 0, "Quit raises ExitRequested with ExitCode 0");
+        // If that Quit never arrived (e.g. keys not sent), the flag must not cancel the runner's fallback exit
+        _cancelNextExit = false;
         Thread.Sleep(300);
         bool alive;
         try { alive = OnMain(window, _ => true); } catch (TimeoutException) { alive = false; }

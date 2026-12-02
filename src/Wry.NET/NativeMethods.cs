@@ -506,7 +506,8 @@ internal static partial class NativeMethods
     // -----------------------------------------------------------------------
 
     [LibraryImport(LibName)]
-    internal static partial void wry_window_dispatch(nint app, nuint windowId, nint callback, nint ctx);
+    [return: MarshalAs(UnmanagedType.U1)]
+    internal static partial bool wry_window_dispatch(nint app, nuint windowId, nint callback, nint ctx);
 
     // -----------------------------------------------------------------------
     // Cookies

@@ -36,6 +36,8 @@ internal static class Program
                     return;
                 }
                 MenuTests.WhileRunning(app, window);
+                WindowTests.WhileRunning(app, window);
+                MenuTests.EndWithQuit(window);
             }
             catch (Exception e) { Harness.Check(false, "exception: " + e); }
             // Ends the app if the tests did not (a no-op, with a native log line, once it has ended)
@@ -48,6 +50,7 @@ internal static class Program
         if (!worker.Join(10000)) Harness.Check(false, "test thread finished");
 
         MenuTests.AfterRun();
+        if (window is not null) WindowTests.AfterRun(window);
         Console.WriteLine(Harness.Failures == 0 ? "ALL PASSED" : $"{Harness.Failures} FAILURE(S)");
         return Harness.Failures == 0 ? 0 : 1;
     }

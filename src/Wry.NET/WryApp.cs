@@ -26,8 +26,28 @@ public sealed class WryApp : IDisposable
     /// <summary>True while <see cref="Run"/> is executing the event loop.</summary>
     internal bool IsRunning { get; private set; }
 
-    /// <summary>All windows created by this app.</summary>
-    public IReadOnlyList<WryWindow> Windows => _windows;
+    /// <summary>
+    /// This app's windows, in creation order: a snapshot, safe to use from any thread. A window is
+    /// listed from <see cref="CreateWindow(WryWindowCreateOptions?, Action{WryWindow}?, Action{string}?)"/>
+    /// until it closes (it is gone before <see cref="WindowDestroyed"/> is raised) or fails to be created.
+    /// </summary>
+    public IReadOnlyList<WryWindow> Windows
+    {
+        get { lock (_windows) return _windows.ToArray(); }
+    }
+
+    /// <summary>Take a window that closed or failed to be created off the list, and stop its callbacks.</summary>
+    private void ForgetWindow(WryWindow window)
+    {
+        lock (_windows) _windows.Remove(window);
+        window.Unregister();
+    }
+
+    /// <summary>The listed window with this native id, or null.</summary>
+    private WryWindow? FindWindow(nuint windowId)
+    {
+        lock (_windows) return _windows.Find(w => w.Id == windowId);
+    }
 
     /// <summary>
     /// The application menu. On macOS this is the menu bar shared by all windows; its first submenu
@@ -60,7 +80,7 @@ public sealed class WryApp : IDisposable
             {
                 MenuThread.Post(() =>
                 {
-                    foreach (var window in _windows)
+                    foreach (var window in Windows)
                         window.ApplyMenu();
                 });
             }
@@ -94,8 +114,8 @@ public sealed class WryApp : IDisposable
     public event EventHandler? Exiting;
 
     /// <summary>
-    /// Raised when any window has been destroyed (platform Destroyed event).
-    /// For per-window subscription, use <see cref="WryWindow.WindowDestroyed"/> instead.
+    /// Raised once, on the main thread, when any window has closed, however it closed (see
+    /// <see cref="WryWindow.WindowDestroyed"/>, raised just before this). For per-window subscription, use <see cref="WryWindow.WindowDestroyed"/> instead.
     /// </summary>
     public event EventHandler<WindowDestroyedEventArgs>? WindowDestroyed;
 
@@ -163,7 +183,8 @@ public sealed class WryApp : IDisposable
         }
 
         var window = new WryWindow(this, options.Menu);
-        _windows.Add(window);
+        // Listed before the native window exists: its window_created callback looks it up
+        lock (_windows) _windows.Add(window);
         // Window menus exist on Windows and Linux only; macOS uses the app menu
         var initialMenu = OperatingSystem.IsMacOS() ? 0 : (options.Menu ?? _menu)?.Handle ?? 0;
 
@@ -308,7 +329,7 @@ public sealed class WryApp : IDisposable
                     ParentWindowId = 0,
                     Menu = initialMenu,
                 };
-                WryWindow.PopulateCallbacks(ref config, window.GCHandlePtr);
+                WryWindow.PopulateCallbacks(ref config, window.CallbackContext);
                 id = NativeMethods.wry_window_create(Handle, 0, 0, (nint)(&config));
             }
             finally
@@ -330,7 +351,10 @@ public sealed class WryApp : IDisposable
         }
 
         if (id == 0)
+        {
+            ForgetWindow(window);
             throw new InvalidOperationException("Failed to create native window.");
+        }
 
         window.SetWindowId(id);
         window.SetInitialMenu(initialMenu);
@@ -419,7 +443,7 @@ public sealed class WryApp : IDisposable
         }
 
         // After run returns, clear native pointers.
-        foreach (var window in _windows)
+        foreach (var window in Windows)
             window.OnAppRunCompleted();
     }
 
@@ -465,9 +489,12 @@ public sealed class WryApp : IDisposable
         if (_disposed) return;
         _disposed = true;
 
-        foreach (var window in _windows)
-            window.Cleanup();
-        _windows.Clear();
+        lock (_windows)
+        {
+            foreach (var window in _windows)
+                window.Unregister();
+            _windows.Clear();
+        }
 
         if (_gcHandle.IsAllocated)
             _gcHandle.Free();
@@ -516,12 +543,7 @@ public sealed class WryApp : IDisposable
         var handle = GCHandle.FromIntPtr(ctx);
         if (handle.Target is WryApp app)
         {
-            WryWindow? window = null;
-            foreach (var w in app.Windows)
-            {
-                if (w.Id == windowId) { window = w; break; }
-            }
-            if (window is not null)
+            if (app.FindWindow(windowId) is { } window)
             {
                 window.SetNativePtr(windowPtr);
                 // Catch up with menu changes made between CreateWindow and now
@@ -542,6 +564,8 @@ public sealed class WryApp : IDisposable
         if (handle.Target is WryApp app)
         {
             var message = errorMessagePtr != 0 ? Marshal.PtrToStringUTF8(errorMessagePtr) ?? "" : "";
+            if (app.FindWindow(windowId) is { } window)
+                app.ForgetWindow(window);
 
             if (app._onErrorCallbacks.Remove(windowId, out var cb) && cb is not null)
                 cb(message);
@@ -556,11 +580,10 @@ public sealed class WryApp : IDisposable
         var handle = GCHandle.FromIntPtr(ctx);
         if (handle.Target is not WryApp app) return;
 
-        WryWindow? window = null;
-        foreach (var w in app.Windows)
-        {
-            if (w.Id == windowId) { window = w; break; }
-        }
+        // Off the list first, so handlers see app.Windows without it
+        var window = app.FindWindow(windowId);
+        if (window is not null)
+            app.ForgetWindow(window);
         window?.OnWindowDestroyed();
         app.WindowDestroyed?.Invoke(app, new WindowDestroyedEventArgs(windowId, window));
     }

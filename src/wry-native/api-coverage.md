@@ -88,7 +88,7 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **Events** | `MouseWheel` | ✓ | `WryWindowConfig.mouse_wheel_handler`; reports `LineDelta`/`PixelDelta` and `TouchPhase` |
 | **Events** | `MouseInput` | ✓ | `WryWindowConfig.mouse_input_handler` |
 | **Events** | `KeyboardInput` | ✓ | `WryWindowConfig.keyboard_handler`; physical/logical key reported as W3C spec-name strings (e.g. "KeyA", "ArrowUp"), not a full IME/composition API - a text-input app should read typed text from the webview's own DOM/JS instead |
-| **Threading** | (cross-thread via event loop proxy) | ✓ | `wry_window_dispatch` |
+| **Threading** | (cross-thread via event loop proxy) | ✓ | `wry_window_dispatch` - the callback always runs, with a null window pointer if the window has closed; returns false (callback never runs) once the event loop has ended |
 | **Utility** | `available_monitors` | ✓ | `wry_window_get_all_monitors` |
 | **Not covered** | `current_monitor` / `monitor_from_point` | ✗ | Not exposed as public API. A private C# helper (`WryWindow.FindCurrentMonitor`) does similar bounds-check math over `GetAllMonitors()`, but only internally for the unrelated `PreventOverflow` feature - it is not a consumer-facing equivalent |
 | **Not covered** | `with_inner_size_constraints` / `set_inner_size_constraints` | ✗ | Redundant with existing min/max size fields |
@@ -199,7 +199,7 @@ All window and webview builder options are passed at creation time via `WryWindo
 | **App** | Exit requested callback | `wry_app_on_exit_requested` - fires when all windows close, on `wry_app_exit`, or on the predefined Quit item (Windows/Linux); callback receives `has_code` + `code`, returns bool (allow/prevent) |
 | **App** | Window created callback | `wry_app_on_window_created` - fires when a window is materialized and live; callback receives `ctx`, `window_id`, `window_ptr` |
 | **App** | Window creation error callback | `wry_app_on_window_creation_error` - fires when dynamic window creation fails; callback receives `ctx`, `window_id`, `error_message` (UTF-8) |
-| **App** | Window destroyed callback | `wry_app_on_window_destroyed` - fires when a window has been destroyed (platform Destroyed event); callback receives `ctx`, `window_id` |
+| **App** | Window destroyed callback | `wry_app_on_window_destroyed` - fires once, on the main thread, when a window has closed however it closed (close button, `wry_window_close` directly or in a dispatch, or the OS destroying it), while the window pointer is still valid; the pointer must not be used after it returns. Callback receives `ctx`, `window_id` |
 | **App** | Programmatic exit | `wry_app_exit(app, code)` - request exit from any thread; fires exit-requested callback with the code |
 | **App** | Main-thread dispatch | `wry_app_dispatch(app, cb, ctx)` - run a callback on the event loop thread, not tied to a window; safe from any thread, and callbacks posted before `wry_app_run` run once the loop starts |
 | **App** | Exiting callback | `wry_app_on_exiting` - fires once on the main thread when the event loop ends (tao `LoopDestroyed`), however it ends; cannot cancel. On macOS a system quit ends the process right after it, so `wry_app_run` does not return |
